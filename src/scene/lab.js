@@ -3,7 +3,7 @@ import {
   Engine, Scene, ArcRotateCamera, HemisphericLight, DirectionalLight, ShadowGenerator,
   MeshBuilder, Vector3, Color4, HighlightLayer, Color3,
 } from './babylon.js';
-import { mat, group } from './kit.js';
+import { mat, liveMat, group } from './kit.js';
 
 export const BENCH = { w: 6.6, d: 3.2 };
 
@@ -103,21 +103,50 @@ export function createLab(canvas) {
   edge.position.y = -0.19;
   edge.material = mat(scene, '#4c6ef5');
   edge.parent = room;
+  const benchMats = { cab: liveMat(scene, '#7aa2ff'), door: liveMat(scene, '#91b4ff'), edge: liveMat(scene, '#4c6ef5') };
+  edge.material = benchMats.edge;
   const cab = MeshBuilder.CreateBox('cabinet', { width: BENCH.w - 0.2, height: 1.38, depth: BENCH.d - 0.3 }, scene);
   cab.position.y = -0.91;
-  cab.material = mat(scene, '#7aa2ff');
+  cab.material = benchMats.cab;
   cab.parent = room;
   for (let i = -2; i <= 2; i++) {
     const door = MeshBuilder.CreateBox('door', { width: 1.15, height: 1.2, depth: 0.04 }, scene);
     door.position = new Vector3(i * 1.25, -0.91, -(BENCH.d - 0.3) / 2 - 0.02);
-    door.material = mat(scene, '#91b4ff');
+    door.material = benchMats.door;
     door.parent = room;
     const knob = MeshBuilder.CreateSphere('knob', { diameter: 0.08 }, scene);
     knob.position = new Vector3(i * 1.25 + 0.42, -0.75, -(BENCH.d - 0.3) / 2 - 0.06);
     knob.material = mat(scene, '#ffd43b');
     knob.parent = room;
   }
+  // Gadget shelf: rewards from the rank ladder sit here.
+  const gshelf = group('gadget-shelf', scene, room, [0.9, 1.45, 2.42]);
+  const gboard = MeshBuilder.CreateBox('gboard', { width: 4.6, height: 0.08, depth: 0.45 }, scene);
+  gboard.material = mat(scene, '#c88a52');
+  gboard.parent = gshelf;
+  const gadgets = buildGadgets(scene, gshelf);
+
   for (const m of room.getChildMeshes()) m.isPickable = false;
+
+  function setBench(colour) {
+    const c = Color3.FromHexString(colour);
+    benchMats.cab.diffuseColor = c;
+    benchMats.door.diffuseColor = Color3.Lerp(c, Color3.White(), 0.22);
+    benchMats.edge.diffuseColor = c.scale(0.7);
+  }
+  let gadgetIds = [];
+  let showShelf = true;
+  function setGadgets(ids) {
+    gadgetIds = ids;
+    for (const [id, n] of Object.entries(gadgets)) n.setEnabled(showShelf && ids.includes(id));
+  }
+  /** The gadget shelf shows on the home screen only, so it never crowds an experiment. */
+  function showGadgetShelf(on) {
+    showShelf = on;
+    gshelf.setEnabled(on);
+    setGadgets(gadgetIds);
+  }
+  setGadgets([]);
 
   /** Frame the bench on any screen shape: wide screens see it close, phones further back. */
   function fit() {
@@ -137,5 +166,65 @@ export function createLab(canvas) {
     fit();
   });
 
-  return { engine, scene, camera, shadows, highlight, fit };
+  return { engine, scene, camera, shadows, highlight, fit, setBench, setGadgets, showGadgetShelf };
+}
+
+/** The five rank-ladder gadgets, standing on the shelf in a row. */
+function buildGadgets(scene, shelf) {
+  const g = {};
+  const at = (id, x) => (g[id] = group(id, scene, shelf, [x, 0.04, 0]));
+  const add = (m, parent, colour, opts) => {
+    m.material = mat(scene, colour, opts);
+    m.parent = parent;
+    return m;
+  };
+
+  const mic = at('microscope', -1.8);
+  add(MeshBuilder.CreateBox('m-base', { width: 0.36, height: 0.06, depth: 0.28 }, scene), mic, '#343a40').position.y = 0.03;
+  const arm = add(MeshBuilder.CreateBox('m-arm', { width: 0.08, height: 0.45, depth: 0.1 }, scene), mic, '#f1f3f5');
+  arm.position = new Vector3(-0.1, 0.27, 0);
+  const tube = add(MeshBuilder.CreateCylinder('m-tube', { diameter: 0.1, height: 0.32 }, scene), mic, '#212529');
+  tube.position = new Vector3(0.02, 0.38, 0);
+  tube.rotation.z = -0.35;
+  add(MeshBuilder.CreateBox('m-stage', { width: 0.22, height: 0.03, depth: 0.2 }, scene), mic, '#868e96').position = new Vector3(0.05, 0.2, 0);
+
+  const globe = at('globe', -0.9);
+  add(MeshBuilder.CreateCylinder('g-base', { diameter: 0.22, height: 0.04 }, scene), globe, '#8b5e34').position.y = 0.02;
+  add(MeshBuilder.CreateCylinder('g-stem', { diameter: 0.04, height: 0.16 }, scene), globe, '#8b5e34').position.y = 0.1;
+  add(MeshBuilder.CreateSphere('g-ball', { diameter: 0.36, segments: 16 }, scene), globe, '#339af0', { emissive: 0.1 }).position.y = 0.36;
+  for (const [x, y, z] of [[0.1, 0.42, -0.13], [-0.08, 0.3, -0.15], [0.12, 0.28, -0.12]]) {
+    add(MeshBuilder.CreateSphere('g-land', { diameter: 0.12, segments: 8 }, scene), globe, '#51cf66').position = new Vector3(x, y, z);
+  }
+  const ring = add(MeshBuilder.CreateTorus('g-ring', { diameter: 0.44, thickness: 0.02, tessellation: 32 }, scene), globe, '#c88a52');
+  ring.position.y = 0.36;
+  ring.rotation.x = Math.PI / 2;
+  ring.rotation.y = 0.4;
+
+  const tel = at('telescope', 0);
+  for (const a of [0, 2.1, 4.2]) {
+    const leg = add(MeshBuilder.CreateCylinder('t-leg', { diameter: 0.025, height: 0.42 }, scene), tel, '#495057');
+    leg.position = new Vector3(Math.cos(a) * 0.08, 0.2, Math.sin(a) * 0.08);
+    leg.rotation = new Vector3(Math.sin(a) * 0.3, 0, -Math.cos(a) * 0.3);
+  }
+  const scope = add(MeshBuilder.CreateCylinder('t-tube', { diameterTop: 0.1, diameterBottom: 0.14, height: 0.55 }, scene), tel, '#f8f9fa', { specular: 0.6 });
+  scope.position.y = 0.48;
+  scope.rotation.z = -1.0;
+
+  const bot = at('robot', 0.9);
+  add(MeshBuilder.CreateBox('r-body', { width: 0.26, height: 0.26, depth: 0.2 }, scene), bot, '#adb5bd', { specular: 0.8 }).position.y = 0.15;
+  add(MeshBuilder.CreateBox('r-head', { width: 0.22, height: 0.17, depth: 0.18 }, scene), bot, '#ced4da', { specular: 0.8 }).position.y = 0.38;
+  for (const x of [-0.05, 0.05]) add(MeshBuilder.CreateSphere('r-eye', { diameter: 0.05 }, scene), bot, '#66d9e8', { emissive: 0.9 }).position = new Vector3(x, 0.39, -0.09);
+  add(MeshBuilder.CreateCylinder('r-ant', { diameter: 0.015, height: 0.12 }, scene), bot, '#495057').position.y = 0.52;
+  add(MeshBuilder.CreateSphere('r-tip', { diameter: 0.05 }, scene), bot, '#ff6b6b', { emissive: 0.8 }).position.y = 0.59;
+
+  const rocket = at('rocket', 1.8);
+  add(MeshBuilder.CreateCylinder('k-body', { diameter: 0.16, height: 0.45 }, scene), rocket, '#f8f9fa', { specular: 0.6 }).position.y = 0.28;
+  add(MeshBuilder.CreateCylinder('k-nose', { diameterTop: 0, diameterBottom: 0.16, height: 0.18 }, scene), rocket, '#fa5252').position.y = 0.59;
+  add(MeshBuilder.CreateSphere('k-window', { diameter: 0.07 }, scene), rocket, '#74c0fc', { emissive: 0.4 }).position = new Vector3(0, 0.36, -0.08);
+  for (const a of [0, 2.1, 4.2]) {
+    const fin = add(MeshBuilder.CreateBox('k-fin', { width: 0.02, height: 0.14, depth: 0.12 }, scene), rocket, '#fa5252');
+    fin.position = new Vector3(Math.cos(a) * 0.09, 0.1, Math.sin(a) * 0.09);
+    fin.rotation.y = -a;
+  }
+  return g;
 }

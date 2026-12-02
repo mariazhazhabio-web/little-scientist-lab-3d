@@ -1,103 +1,146 @@
 import { describe, it, expect } from 'vitest';
-import { LOGIC, settle, restingLayer, rollTime, plantAt, LIQUIDS, FLOATERS } from '../src/logic/experiments.js';
+import { LOGIC, settle, restingLayer, rollTime, plantAt, phaseAt, LIQUIDS, FLOATERS, ccTests } from '../src/logic/experiments.js';
 import { EXPERIMENTS } from '../src/data/content.js';
-import { SOLUTIONS } from './solutions.js';
+import { play, nextAction } from './solutions.js';
 
-/** Runs actions in order, asserting each one is accepted. */
-function run(logic, actions) {
-  let s = logic.init();
-  for (const a of actions) {
-    const r = logic.apply(s, a);
-    expect(r.ok, `${JSON.stringify(a)} → ${r.feedback}`).toBe(true);
-    s = r.state;
-  }
-  return s;
-}
 const drop = (item, target) => ({ type: 'drop', item, target });
 const ctl = (id) => ({ type: 'control', id });
+const IDS = Object.keys(LOGIC);
 
-describe('every experiment', () => {
-  it('has logic, content, a safety card and exactly three quiz questions', () => {
-    expect(EXPERIMENTS).toHaveLength(6);
+describe('every experiment and level', () => {
+  it('has nine experiments, each with content for three levels', () => {
+    expect(IDS).toHaveLength(9);
     for (const e of EXPERIMENTS) {
-      expect(LOGIC[e.id]).toBeDefined();
+      expect(LOGIC[e.id], e.id).toBeDefined();
       expect(e.safety.length).toBeGreaterThanOrEqual(2);
-      expect(e.quiz).toHaveLength(3);
-      for (const q of e.quiz) {
-        expect(q.answer).toBeGreaterThanOrEqual(0);
-        expect(q.answer).toBeLessThan(q.options.length);
+      expect(e.levels).toHaveLength(3);
+      for (const lvl of e.levels) {
+        expect(lvl.quiz).toHaveLength(3);
+        for (const q of lvl.quiz) {
+          expect(q.answer).toBeGreaterThanOrEqual(0);
+          expect(q.answer).toBeLessThan(q.options.length);
+        }
       }
     }
   });
 
-  for (const [id, actions] of Object.entries(SOLUTIONS)) {
-    it(`${id}: can be finished, and the state survives a JSON round trip`, () => {
-      const L = LOGIC[id];
-      let s = L.init();
-      expect(L.done(s)).toBe(false);
-      for (const a of actions) {
-        // Every accepted action must be one the UI offers.
-        const o = L.options(s);
-        if (a.type === 'drop') {
-          expect(o.items.map((x) => x.id), `item ${a.item} offered`).toContain(a.item);
-          expect(o.targets.map((x) => x.id), `target ${a.target} offered`).toContain(a.target);
-        } else {
-          expect(o.controls.map((x) => x.id), `control ${a.id} offered`).toContain(a.id);
+  for (const id of IDS) {
+    for (const lv of [1, 2, 3]) {
+      it(`${id} L${lv}: can be finished using only offered actions, and survives a save round trip`, () => {
+        const L = LOGIC[id];
+        let s = L.init(lv);
+        expect(s.lv).toBe(lv);
+        expect(L.done(s)).toBe(false);
+        let n = 0;
+        while (!L.done(s)) {
+          expect(L.prompt(s).length, 'a prompt is always shown').toBeGreaterThan(5);
+          const a = nextAction(id, s);
+          const o = L.options(s);
+          if (a.type === 'drop') {
+            expect(o.items.map((x) => x.id), `item ${a.item} offered`).toContain(a.item);
+            expect(o.targets.map((x) => x.id), `target ${a.target} offered`).toContain(a.target);
+          } else {
+            expect(o.controls.map((x) => x.id), `control ${a.id} offered`).toContain(a.id);
+          }
+          const r = L.apply(s, a);
+          expect(r.ok, r.feedback).toBe(true);
+          expect(r.feedback.length).toBeGreaterThan(5);
+          s = JSON.parse(JSON.stringify(r.state));
+          expect(++n).toBeLessThan(80);
         }
-        const r = L.apply(s, a);
-        expect(r.ok, r.feedback).toBe(true);
-        s = JSON.parse(JSON.stringify(r.state));
-      }
-      expect(L.done(s)).toBe(true);
-      expect(L.step(s)).toBe(L.steps.length);
-    });
+        expect(L.step(s)).toBe(L.steps(s).length);
+        expect(L.apply(s, ctl('anything')).ok).toBe(false);
+      });
 
-    it(`${id}: wrong actions are refused without changing state`, () => {
-      const L = LOGIC[id];
-      const s = L.init();
-      const before = JSON.stringify(s);
-      const r = L.apply(s, { type: 'drop', item: 'nonsense', target: 'nowhere' });
-      expect(r.ok).toBe(false);
-      expect(r.feedback.length).toBeGreaterThan(5);
-      expect(JSON.stringify(s)).toBe(before);
-    });
+      it(`${id} L${lv}: refuses nonsense without changing state`, () => {
+        const L = LOGIC[id];
+        const s = L.init(lv);
+        const before = JSON.stringify(s);
+        const r = L.apply(s, drop('nonsense', 'nowhere'));
+        expect(r.ok).toBe(false);
+        expect(r.feedback.length).toBeGreaterThan(5);
+        expect(JSON.stringify(s)).toBe(before);
+      });
+    }
   }
+});
+
+describe('predictions (level 2)', () => {
+  it('asks before acting, and says whether the guess was right', () => {
+    const L = LOGIC['density-tower'];
+    let s = L.init(2);
+    expect(L.pending(s).id).toBe('bottom');
+    expect(L.apply(s, drop('oil', 'jar')).ok).toBe(false); // must predict first
+    s = L.apply(s, ctl('predict-3')).state; // guess oil (wrong)
+    let last;
+    for (const k of ['oil', 'water', 'soap', 'honey']) {
+      last = L.apply(s, drop(k, 'jar'));
+      s = last.state;
+    }
+    expect(last.feedback).toMatch(/You predicted “Cooking oil”/);
+    expect(L.pending(s).id).toBe('grape');
+  });
+  it('every level-2 experiment asks at least one prediction', () => {
+    for (const id of IDS) {
+      const { moves } = play(id, 2);
+      expect(moves.some((m) => m.a.id?.startsWith('predict-')), id).toBe(true);
+    }
+  });
 });
 
 describe('colour change', () => {
   const L = LOGIC['colour-change'];
-  it('refuses the acid before the juice is in', () => {
-    expect(L.apply(L.init(), drop('vinegar', 'cup1')).ok).toBe(false);
+  it('level 1 turns the right colours', () => {
+    expect(play('colour-change', 1).state.cups).toEqual(['pink', 'purple', 'green']);
   });
-  it('turns the right colours', () => {
-    const s = run(L, SOLUTIONS['colour-change']);
-    expect(s.cups).toEqual(['pink', 'purple', 'green']);
-  });
-  it('sends each test liquid to its own cup', () => {
-    const s = run(L, SOLUTIONS['colour-change'].slice(0, 3));
+  it('level 1 sends each test liquid to its own cup', () => {
+    let s = L.init(1);
+    for (const c of ['cup1', 'cup2', 'cup3']) s = L.apply(s, drop('juice', c)).state;
     const r = L.apply(s, drop('vinegar', 'cup3'));
     expect(r.ok).toBe(false);
     expect(r.feedback).toMatch(/cup 1/);
+  });
+  it('level 3 mixes the mystery bottles and classification follows the colour', () => {
+    const s = L.init(3);
+    expect([...s.mix].sort()).toEqual(['acid', 'base', 'neutral']);
+    const done = play('colour-change', 3).state;
+    const tests = ccTests(done);
+    done.added.forEach((b, k) => expect(done.classified[k]).toBe(tests[b].type));
+  });
+  it('a wrong classification is refused with a colour hint', () => {
+    let s = L.init(2);
+    for (const c of ['cup1', 'cup2', 'cup3']) s = L.apply(s, drop('juice', c)).state;
+    s = L.apply(s, ctl('predict-0')).state;
+    s = L.apply(s, drop('lemon', 'cup1')).state;
+    s = L.apply(s, drop('sugar', 'cup2')).state;
+    s = L.apply(s, drop('soap', 'cup3')).state;
+    const r = L.apply(s, ctl('class-base'));
+    expect(r.ok).toBe(false);
+    expect(r.feedback).toMatch(/pink means acid/);
   });
 });
 
 describe('density tower', () => {
   it('sorts liquids by density whatever the pouring order', () => {
     expect(settle(['oil', 'water', 'honey', 'soap'])).toEqual(['honey', 'soap', 'water', 'oil']);
-    expect(settle(['honey', 'oil'])).toEqual(['honey', 'oil']);
   });
   it('places objects where real ones would rest', () => {
     const layers = settle(Object.keys(LIQUIDS));
-    expect(restingLayer(layers, FLOATERS.cork.density)).toBe(4); // floats on top
-    expect(restingLayer(layers, FLOATERS.bead.density)).toBe(3); // sinks through oil, floats on water
-    expect(layers[2]).toBe('water');
-    expect(restingLayer(layers, FLOATERS.nut.density)).toBe(-1); // bottom
+    expect(restingLayer(layers, FLOATERS.cork.density)).toBe(4);
+    expect(restingLayer(layers, FLOATERS.bead.density)).toBe(3);
+    expect(restingLayer(layers, FLOATERS.nut.density)).toBe(-1);
+    expect(restingLayer(layers, FLOATERS.grape.density)).toBe(1); // on the honey
   });
-  it('will not drop objects before the tower is built', () => {
+  it('level 3: a wrong three-layer tower must be emptied and rebuilt', () => {
     const L = LOGIC['density-tower'];
-    const s = run(L, [drop('oil', 'jar')]);
-    expect(L.options(s).items.map((i) => i.id)).not.toContain('cork');
-    expect(L.apply(s, drop('cork', 'jar')).ok).toBe(false);
+    let s = L.init(3);
+    for (const k of ['honey', 'soap', 'water']) s = L.apply(s, drop(k, 'jar')).state;
+    expect(L.done(s)).toBe(false); // water ends on top, not the middle
+    expect(L.apply(s, drop('oil', 'jar')).ok).toBe(false);
+    s = L.apply(s, ctl('empty')).state;
+    expect(s.poured).toEqual([]);
+    const fin = play('density-tower', 3, { start: s }).state;
+    expect(settle(fin.poured)[1]).toBe('water');
   });
 });
 
@@ -105,41 +148,84 @@ describe('ramps', () => {
   it('rolls faster on a steeper ramp, with realistic times', () => {
     expect(rollTime(30)).toBeLessThan(rollTime(20));
     expect(rollTime(20)).toBeLessThan(rollTime(10));
-    // 1.2 m at 30°: a = 5/7·9.81·0.5 ≈ 3.50 m/s², t = √(2·1.2/3.5) ≈ 0.83 s
     expect(rollTime(30)).toBeCloseTo(0.83, 2);
+    expect(rollTime(20)).toBeCloseTo(1.0, 1); // the level-3 target
   });
-  it('rejects the wrong answer', () => {
+  it('level 3 says too slow / too fast until about 1 second', () => {
     const L = LOGIC.ramps;
-    const s = run(L, SOLUTIONS.ramps.slice(0, 4));
-    expect(L.apply(s, ctl('answer-gentle')).ok).toBe(false);
+    let s = L.init(3);
+    s = L.apply(s, ctl('angle-10')).state;
+    const r = L.apply(s, ctl('roll'));
+    expect(r.feedback).toMatch(/Too slow/);
+    expect(L.done(r.state)).toBe(false);
   });
 });
 
 describe('plants', () => {
   it('grows each pot the way a real seedling would', () => {
-    const lit = plantAt(7, true, true);
-    const dark = plantAt(7, false, true);
-    const dry = plantAt(7, true, false);
-    expect(lit.colour).toBe('green');
-    expect(dark.colour).toBe('pale');
-    expect(dark.height).toBeGreaterThan(lit.height); // etiolation: tall and pale
-    expect(dry.wilted).toBe(true);
-    expect(dry.height).toBeLessThan(lit.height);
+    expect(plantAt(7, true, true).colour).toBe('green');
+    expect(plantAt(7, false, true).height).toBeGreaterThan(plantAt(7, true, true).height);
+    expect(plantAt(7, true, false).wilted).toBe(true);
+    expect(plantAt(7, true, 3).wilted).toBe(true); // flooded roots
+    expect(plantAt(7, 'side', 1).bend).toBe(1); // bends to the light
   });
-  it('keeps Pot C dry and the dark box on Pot B', () => {
+  it('level 2 needs exactly one can for A and three for B', () => {
     const L = LOGIC['plant-growth'];
-    expect(L.apply(L.init(), drop('can', 'potC')).ok).toBe(false);
-    const s = run(L, [drop('can', 'potA'), drop('can', 'potB')]);
-    expect(L.apply(s, drop('box', 'potA')).ok).toBe(false);
+    let s = L.init(2);
+    s = L.apply(s, ctl('predict-0')).state; // prediction comes after watering, so this is refused
+    expect(s.cans.potA).toBe(0);
+    s = L.init(2);
+    s = L.apply(s, drop('can', 'potA')).state;
+    expect(L.apply(s, drop('can', 'potA')).ok).toBe(false);
+  });
+});
+
+describe('states of matter', () => {
+  it('knows the phases of water', () => {
+    expect(phaseAt(-10)).toBe('solid');
+    expect(phaseAt(0)).toBe('mixed');
+    expect(phaseAt(20)).toBe('liquid');
+    expect(phaseAt(100)).toBe('gas');
+  });
+  it('will not condense before boiling', () => {
+    const L = LOGIC['states-of-matter'];
+    expect(L.apply(L.init(1), drop('lid', 'beaker')).ok).toBe(false);
+  });
+});
+
+describe('circuits', () => {
+  it('the switch does nothing while there is a gap', () => {
+    const L = LOGIC.circuits;
+    let s = L.init(1);
+    s = L.apply(s, drop('wire', 'gap1')).state;
+    const r = L.apply(s, ctl('switch'));
+    expect(r.ok).toBe(false);
+    expect(r.feedback).toMatch(/complete loop/);
+  });
+});
+
+describe('food chain', () => {
+  it('refuses an animal in the wrong place with a hint', () => {
+    const L = LOGIC['food-chain'];
+    const r = L.apply(L.init(1), drop('fox', 'slot1'));
+    expect(r.ok).toBe(false);
+    expect(r.feedback).toMatch(/energy/);
+  });
+  it('the tray order does not give the answer away every time', () => {
+    const orders = new Set(Array.from({ length: 30 }, () => LOGIC['food-chain'].init(1).order.join()));
+    expect(orders.size).toBeGreaterThan(1);
   });
 });
 
 describe('water cycle', () => {
-  it('only accepts the stages in order', () => {
+  it('level 3 wants snow, not rain, on the freezing mountain', () => {
     const L = LOGIC['water-cycle'];
-    expect(L.apply(L.init(), ctl('cloud')).ok).toBe(false);
-    const r = L.apply(L.init(), ctl('sun'));
-    expect(r.ok).toBe(true);
-    expect(r.feedback).toMatch(/evaporation/);
+    let s = L.init(3);
+    s = L.apply(s, ctl('sun')).state;
+    s = L.apply(s, ctl('sky')).state;
+    const r = L.apply(s, ctl('rain'));
+    expect(r.ok).toBe(false);
+    expect(r.feedback).toMatch(/freezing/);
+    expect(L.apply(s, ctl('snow')).ok).toBe(true);
   });
 });

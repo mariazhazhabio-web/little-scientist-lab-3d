@@ -1,4 +1,4 @@
-// The six experiment stations. Each builder returns:
+// The experiment stations (one builder per experiment, built for the level in `state`). Each builder returns:
 //   items    { id: node }  things you pick up (drag or tap-to-select)
 //   targets  { id: node }  places you drop things on
 //   controls { id: node }  things you tap (sun, ball, pots at the end)
@@ -9,7 +9,8 @@
 //   play(events, state)   animate what just happened (returns a promise)
 import { MeshBuilder, Vector3, Path3D } from './babylon.js';
 import { mat, liveMat, group, beaker, bottle, tween, lerpColour, sleep } from './kit.js';
-import { COLOURS, LIQUIDS, FLOATERS, MAGNET_ITEMS, POTS, settle, plantAt } from '../logic/experiments.js';
+import { NEW_STATIONS } from './stations-new.js';
+import { COLOURS, LIQUIDS, FLOATERS, MAGNET_SETS, POTS, settle, plantAt, ccTests, DENSITY_OBJECTS, LOGIC, CYCLE, SNOW_CYCLE } from '../logic/experiments.js';
 
 const V = (x, y, z) => new Vector3(x, y, z);
 
@@ -47,55 +48,68 @@ function bubbles(scene, root, at, colour, n = 14, rise = 0.6) {
 }
 
 // ===================================================================== 1
-function colourChange(scene, root) {
+function colourChange(scene, root, ctx, state) {
   const cupX = [-1.25, 0, 1.25];
   const cups = cupX.map((x, i) => beaker(scene, root, `cup${i + 1}`, { pos: [x, 0, 0.45], r: 0.36, h: 0.75 }));
-  const bottles = {
-    juice: bottle(scene, root, 'juice', COLOURS.purple, [-1.9, 0, -0.85]),
-    vinegar: bottle(scene, root, 'vinegar', '#f6f0d8', [-0.65, 0, -0.85]),
-    water: bottle(scene, root, 'water', '#9fd2ff', [0.65, 0, -0.85]),
-    soda: bottle(scene, root, 'soda', '#ffffff', [1.9, 0, -0.85]),
-  };
+  const tests = ccTests(state);
+  const BOTTLE_COLOUR = { vinegar: '#f6f0d8', water: '#9fd2ff', soda: '#ffffff', lemon: '#ffe066', sugar: '#f8f9fa', soap: '#c5f6fa', bottleA: '#adb5bd', bottleB: '#adb5bd', bottleC: '#adb5bd' };
+  const xs = [-0.65, 0.65, 1.9];
+  const homes = { juice: [-1.9, 0, -0.85] };
+  const bottles = { juice: bottle(scene, root, 'juice', COLOURS.purple, homes.juice) };
+  Object.keys(tests).forEach((id, i) => {
+    homes[id] = [xs[i], 0, -0.85];
+    bottles[id] = bottle(scene, root, id, BOTTLE_COLOUR[id], homes[id]);
+  });
   // A cabbage leaf on the juice bottle so it reads at a glance.
   const leaf = MeshBuilder.CreateSphere('leaf', { diameter: 0.3, segments: 8 }, scene);
   leaf.scaling = V(1, 0.35, 0.8);
   leaf.position = V(0, 0.82, 0);
   leaf.material = mat(scene, '#7d4bb5');
   leaf.parent = bottles.juice;
-  const homes = { juice: [-1.9, 0, -0.85], vinegar: [-0.65, 0, -0.85], water: [0.65, 0, -0.85], soda: [1.9, 0, -0.85] };
+  if (state.lv === 3) {
+    // Question marks on the mystery bottles: a white disc with a dark dot.
+    for (const id of Object.keys(tests)) {
+      const tagDisc = MeshBuilder.CreateCylinder(`${id}-tag`, { diameter: 0.2, height: 0.02, tessellation: 20 }, scene);
+      tagDisc.rotation.x = Math.PI / 2;
+      tagDisc.position = V(0, 0.24, -0.18);
+      tagDisc.material = mat(scene, '#495057');
+      tagDisc.parent = bottles[id];
+    }
+  }
+  const KIND = { acid: 'Acid', neutral: 'Neutral', base: 'Base' };
+  const level = (st0, k) => (st0.cups[k] === 'empty' ? 0 : 0.55 + (st0.added[k] ? 0.1 : 0));
   const st = {
     items: bottles,
     targets: { cup1: cups[0].node, cup2: cups[1].node, cup3: cups[2].node },
     controls: {},
     pour: new Set(Object.keys(bottles)),
     labels: [
-      ...cups.map((c, i) => ({ node: c.node, dy: 1.05, text: () => `Cup ${i + 1}` })),
+      ...cups.map((c, i) => ({ node: c.node, dy: 1.05, text: (s) => (s.classified?.[i] ? `Cup ${i + 1}: ${KIND[s.classified[i]]}` : `Cup ${i + 1}`) })),
       { node: bottles.juice, dy: 1.05, text: () => 'Cabbage juice' },
-      { node: bottles.vinegar, dy: 0.95, text: () => 'Vinegar' },
-      { node: bottles.water, dy: 0.95, text: () => 'Water' },
-      { node: bottles.soda, dy: 0.95, text: () => 'Baking soda' },
+      ...Object.keys(tests).map((id) => ({ node: bottles[id], dy: 0.95, text: () => tests[id].label })),
     ],
     home: (id) => homes[id],
-    sync(state) {
-      placeAll(st, state);
-      state.cups.forEach((c, i) => {
-        cups[i].setLevel(c === 'empty' ? 0 : 0.55 + 0.1 * state.added[i].length);
+    sync(s0) {
+      placeAll(st, s0);
+      s0.cups.forEach((c, i) => {
+        cups[i].setLevel(level(s0, i));
         if (c !== 'empty') lerpColour(cups[i].liquid.material, COLOURS[c], COLOURS[c], 1);
       });
     },
-    async play(events, state) {
+    async play(events, s1) {
       for (const e of events) {
         const cup = cups[e.cup];
         if (e.type === 'colour') {
           const from = cup.liquid.isVisible ? cup.liquid.material.diffuseColor.toHexString() : COLOURS[e.colour];
           const lvl0 = cup.liquid.isVisible ? cup.liquid.scaling.y / (0.75 * 0.9) : 0;
-          const lvl1 = 0.55 + 0.1 * state.added[e.cup].length;
+          const lvl1 = level(s1, e.cup);
           await tween(scene, 0.9, (t) => {
             cup.setLevel(lvl0 + (lvl1 - lvl0) * t);
             lerpColour(cup.liquid.material, from, COLOURS[e.colour], t);
           }, 'inOut');
         }
         if (e.type === 'fizz') await bubbles(scene, root, cup.node.position.add(V(0, 0.4, 0)), '#c9ffe8', 22);
+        if (e.type === 'label') await bubbles(scene, root, cup.node.position.add(V(0, 0.75, 0)), '#ffd43b', 10, 0.4);
       }
     },
   };
@@ -103,7 +117,7 @@ function colourChange(scene, root) {
 }
 
 // ===================================================================== 2
-function densityTower(scene, root) {
+function densityTower(scene, root, ctx, state) {
   const JAR = { x: 1.5, z: 0.45, r: 0.46, h: 1.75 };
   const LAYER_H = 0.36;
   const jar = beaker(scene, root, 'jar', { pos: [JAR.x, 0, JAR.z], r: JAR.r, h: JAR.h });
@@ -129,6 +143,12 @@ function densityTower(scene, root) {
   c1.material = mat(scene, '#c99a5b');
   c1.position.y = 0.12;
   c1.parent = cork;
+  const grape = group('grape', scene, root);
+  const g1 = MeshBuilder.CreateSphere('grape-m', { diameter: 0.22, segments: 12 }, scene);
+  g1.scaling.y = 1.15;
+  g1.material = mat(scene, '#94d82d', { specular: 0.6 });
+  g1.position.y = 0.12;
+  g1.parent = grape;
   const bead = group('bead', scene, root);
   const b1 = MeshBuilder.CreateSphere('bead-m', { diameter: 0.2, segments: 12 }, scene);
   b1.material = mat(scene, '#ff5ca8', { emissive: 0.15 });
@@ -139,9 +159,14 @@ function densityTower(scene, root) {
   n1.material = mat(scene, '#9aa3ad', { specular: 0.9 });
   n1.position.y = 0.045;
   n1.parent = nut;
-  Object.assign(items, { cork, bead, nut });
-  const floaterHome = { cork: [-1.9, 0.05, 0.55], bead: [-1.3, 0.05, 0.55], nut: [-0.7, 0.05, 0.55] };
-  const floaterX = { cork: -0.12, bead: 0.12, nut: 0 };
+  const objects = DENSITY_OBJECTS[state.lv];
+  for (const [id, n] of Object.entries({ cork, bead, nut, grape })) {
+    if (objects.includes(id)) items[id] = n;
+    else n.dispose();
+  }
+  dish.setEnabled(objects.length > 0);
+  const floaterHome = Object.fromEntries(objects.map((id, i) => [id, [-1.9 + i * 0.6, 0.05, 0.55]]));
+  const floaterX = { cork: -0.12, bead: 0.12, nut: 0, grape: 0 };
 
   function objectY(at, layers) {
     if (at === -1) return 0.02;
@@ -156,7 +181,7 @@ function densityTower(scene, root) {
     labels: [
       { node: jar.node, dy: 2.0, text: () => 'Tall jar' },
       ...Object.keys(LIQUIDS).map((id) => ({ node: items[id], dy: 0.95, text: (s) => (s.poured.includes(id) ? '' : LIQUIDS[id].label) })),
-      ...Object.keys(FLOATERS).map((id) => ({ node: items[id], dy: 0.45, text: (s) => (id in s.dropped ? '' : FLOATERS[id].label) })),
+      ...objects.map((id) => ({ node: items[id], dy: 0.45, text: (s) => (id in s.dropped ? '' : FLOATERS[id].label) })),
     ],
     home(id, state) {
       if (id in LIQUIDS) return state.poured.includes(id) ? null : liquidHome[id];
@@ -177,6 +202,13 @@ function densityTower(scene, root) {
     },
     async play(events, state) {
       for (const e of events) {
+        if (e.type === 'empty') {
+          await tween(scene, 0.5, (t) => {
+            for (const m of Object.values(layerMesh)) m.scaling.y = 1 - t;
+          }, 'in');
+          for (const m of Object.values(layerMesh)) m.scaling.y = 1;
+          st.sync(state);
+        }
         if (e.type === 'layers') {
           const newId = state.poured[state.poured.length - 1];
           const m = layerMesh[newId];
@@ -293,7 +325,7 @@ function racingRamps(scene, root, { shadows }) {
 }
 
 // ===================================================================== 4
-function magnetDetective(scene, root) {
+function magnetDetective(scene, root, ctx, state) {
   const magnet = group('magnet', scene, root, [-0.4, 0.42, 0.55]);
   const R = 0.42;
   const arc = [];
@@ -401,8 +433,81 @@ function magnetDetective(scene, root) {
       return n;
     },
   };
-  const ids = Object.keys(MAGNET_ITEMS);
+  const sheet = (name, w, h, d, colour, opts) => () => {
+    const n = group(name, scene, root);
+    const m = MeshBuilder.CreateBox(`${name}-m`, { width: w, height: h, depth: d }, scene);
+    m.position.y = h / 2;
+    m.material = mat(scene, colour, opts);
+    m.parent = n;
+    return n;
+  };
+  Object.assign(make, {
+    pin() {
+      const n = group('pin', scene, root);
+      const m = MeshBuilder.CreateTorus('pin-m', { diameter: 0.3, thickness: 0.03, tessellation: 24 }, scene);
+      m.scaling = V(1, 1, 0.3);
+      m.position.y = 0.03;
+      m.material = mat(scene, '#adb5bd', { specular: 1 });
+      m.parent = n;
+      return n;
+    },
+    washer() {
+      const n = group('washer', scene, root);
+      const m = MeshBuilder.CreateTorus('washer-m', { diameter: 0.18, thickness: 0.08, tessellation: 24 }, scene);
+      m.scaling.y = 0.4;
+      m.position.y = 0.02;
+      m.material = mat(scene, '#868e96', { specular: 1 });
+      m.parent = n;
+      return n;
+    },
+    screw() {
+      const n = make.bolt();
+      n.name = 'screw';
+      return n;
+    },
+    marble() {
+      const n = group('marble', scene, root);
+      const m = MeshBuilder.CreateSphere('marble-m', { diameter: 0.2, segments: 14 }, scene);
+      m.position.y = 0.1;
+      m.material = mat(scene, '#4dabf7', { alpha: 0.7, specular: 1 });
+      m.parent = n;
+      return n;
+    },
+    button() {
+      const n = group('button', scene, root);
+      const m = MeshBuilder.CreateCylinder('button-m', { diameter: 0.24, height: 0.05, tessellation: 20 }, scene);
+      m.position.y = 0.025;
+      m.material = mat(scene, '#fa5252');
+      m.parent = n;
+      return n;
+    },
+    brasskey() {
+      const n = group('brasskey', scene, root);
+      const ring = MeshBuilder.CreateTorus('key-ring', { diameter: 0.14, thickness: 0.04, tessellation: 20 }, scene);
+      ring.position = V(-0.12, 0.02, 0);
+      ring.material = mat(scene, '#d4a017', { specular: 1 });
+      ring.parent = n;
+      const shaft = MeshBuilder.CreateBox('key-shaft', { width: 0.24, height: 0.03, depth: 0.05 }, scene);
+      shaft.position = V(0.07, 0.02, 0);
+      shaft.material = ring.material;
+      shaft.parent = n;
+      return n;
+    },
+    paper: sheet('paper', 0.5, 0.02, 0.36, '#ffffff'),
+    card: sheet('card', 0.5, 0.05, 0.36, '#c79a5b'),
+    plastic: sheet('plastic', 0.5, 0.03, 0.36, '#a5d8ff', { alpha: 0.6 }),
+    book: sheet('book', 0.5, 0.3, 0.38, '#c92a2a'),
+    steel: sheet('steel', 0.5, 0.03, 0.36, '#868e96', { specular: 1 }),
+  });
+  const SET = MAGNET_SETS[state.lv];
+  const ids = Object.keys(SET);
   const items = Object.fromEntries(ids.map((id) => [id, make[id]()]));
+  if (state.lv === 3) {
+    // The paper clip waiting below the magnet for the sheets to be tested.
+    const clip = make.paperclip();
+    clip.position = V(-0.4, 0.3, -0.45);
+    clip.rotation.x = -1.1;
+  }
   const homeX = [-2.6, -1.6, -0.6, 0.4, 1.4, 2.4];
   const startHome = Object.fromEntries(ids.map((id, i) => [id, [homeX[i], 0, -0.95]]));
   // Where stuck things hang on the magnet's poles, and where the others land in the tray.
@@ -416,8 +521,8 @@ function magnetDetective(scene, root) {
     pour: new Set(),
     labels: [
       { node: magnet, dy: 0.45, text: () => 'Magnet' },
-      { node: tray, dy: 0.45, text: () => 'No pull' },
-      ...ids.map((id) => ({ node: items[id], dy: 0.5, text: (s) => (id in s.tested ? '' : MAGNET_ITEMS[id].label) })),
+      { node: tray, dy: 0.45, text: () => (state.lv === 3 ? 'Pull blocked' : 'No pull') },
+      ...ids.map((id) => ({ node: items[id], dy: 0.5, text: (s) => (id in s.tested ? '' : SET[id].label) })),
     ],
     home(id, state) {
       if (!(id in state.tested)) return startHome[id];
@@ -442,7 +547,8 @@ function magnetDetective(scene, root) {
 }
 
 // ===================================================================== 5
-function sproutDetective(scene, root) {
+function sproutDetective(scene, root, ctx, state) {
+  const PL = LOGIC['plant-growth'].base;
   const potX = { potA: -1.4, potB: 0, potC: 1.4 };
   const pots = {};
   const plants = {};
@@ -500,6 +606,16 @@ function sproutDetective(scene, root) {
   boxM.position.y = 0.7;
   boxM.material = mat(scene, '#3b3355');
   boxM.parent = box;
+  if (state.lv === 3) {
+    // A bright window cut in the right-hand side of the box.
+    const win = MeshBuilder.CreatePlane('boxwin', { width: 0.4, height: 0.35 }, scene);
+    win.rotation.y = -Math.PI / 2;
+    win.position = V(0.41, 1.05, 0);
+    win.material = mat(scene, '#fff3bf', { emissive: 0.9 });
+    win.parent = box;
+  }
+  if (state.lv === 3) pots.potC.setEnabled(false);
+  if (state.lv === 2) box.setEnabled(false); // no box in this level
 
   const COLOUR = { green: '#3fae49', pale: '#e3e07a', brown: '#9c6b30', soil: '#3fae49' };
   function drawPlant(id, p) {
@@ -511,45 +627,50 @@ function sproutDetective(scene, root) {
     pl.leaves.position.y = h;
     const leafScale = p.colour === 'pale' ? 0.6 : p.colour === 'brown' ? 0.7 : 1 + Math.min(1, p.height / 8);
     pl.leaves.scaling.setAll(leafScale);
-    pl.root.rotation.z = p.wilted ? 0.75 : 0;
+    pl.root.rotation.z = p.wilted ? 0.75 : -(p.bend || 0) * 0.65; // bends toward the window on the right
     pl.leaves.rotation.z = p.wilted ? 0.6 : 0;
     lerpColour(pl.stem.material, COLOUR[p.colour], COLOUR[p.colour], 1);
   }
 
   const st = {
-    items: { can, box },
-    targets: { potA: pots.potA, potB: pots.potB, potC: pots.potC },
-    controls: { 'pick-potA': pots.potA, 'pick-potB': pots.potB, 'pick-potC': pots.potC },
+    items: state.lv === 2 ? { can } : { can, box },
+    targets: state.lv === 3 ? { potA: pots.potA, potB: pots.potB } : { potA: pots.potA, potB: pots.potB, potC: pots.potC },
+    controls: state.lv === 3 ? {} : { 'pick-potA': pots.potA, 'pick-potB': pots.potB, 'pick-potC': pots.potC },
     pour: new Set(['can']),
     labels: [
-      ...Object.keys(POTS).map((id) => ({ node: pots[id], dy: -0.18, text: () => POTS[id].label })),
-      { node: pots.potB, dy: 1.75, text: (s) => (s.watered.length === 2 && s.boxed ? `Day ${s.day} of 7` : '') },
+      ...Object.keys(POTS).map((id) => ({ node: pots[id], dy: -0.18, text: (s) => (s.lv === 2 && s.cans[id] ? `${POTS[id].label} · ${s.cans[id]} can${s.cans[id] > 1 ? 's' : ''}` : POTS[id].label) })),
+      { node: pots.potB, dy: 1.75, text: (s) => (s.day > 0 ? `Day ${s.day} of 7` : '') },
     ],
-    home(id, state) {
+    home(id, s) {
       if (id === 'can') return [-2.6, 0, -0.85];
+      if (s.lv === 2) return null;
+      const state = s;
       if (state.boxed && state.day < 7) return [0, 0, 0.45];
       return [2.65, 0, 0.6];
     },
     sync(state) {
       placeAll(st, state);
-      for (const id of Object.keys(POTS)) {
-        const wet = state.watered.includes(id);
-        lerpColour(soils[id].material, wet ? '#5c3b1e' : '#a87b4f', wet ? '#5c3b1e' : '#a87b4f', 1);
-        const light = id === 'potB' ? !state.boxed : POTS[id].light;
-        drawPlant(id, plantAt(state.day, light, wet));
+      for (const id of PL.pots(state)) {
+        const water = PL.water(state, id);
+        const soil = water >= 3 ? '#3b2512' : water ? '#5c3b1e' : '#a87b4f';
+        lerpColour(soils[id].material, soil, soil, 1);
+        drawPlant(id, plantAt(state.day, PL.lightFor(state, id), water));
       }
     },
     async play(events, state) {
       for (const e of events) {
         if (e.type === 'water') {
           await bubbles(scene, root, pots[e.pot].position.add(V(0, 1.0, 0)), '#74c0fc', 16, -0.45);
-          await tween(scene, 0.4, (t) => lerpColour(soils[e.pot].material, '#a87b4f', '#5c3b1e', t));
+          const to = (e.amount ?? 1) >= 3 ? '#3b2512' : '#5c3b1e';
+          const from = soils[e.pot].material.diffuseColor.toHexString();
+          await tween(scene, 0.4, (t) => lerpColour(soils[e.pot].material, from, to, t));
         }
         if (e.type === 'grow') {
           const before = {};
-          for (const id of Object.keys(POTS)) before[id] = plants[id].stem.scaling.y / 0.085;
+          const ids = Object.keys(e.plants);
+          for (const id of ids) before[id] = plants[id].stem.scaling.y / 0.085;
           await tween(scene, 0.6, (t) => {
-            for (const id of Object.keys(POTS)) {
+            for (const id of ids) {
               const p = e.plants[id];
               drawPlant(id, { ...p, height: before[id] + (p.height - before[id]) * t });
             }
@@ -564,7 +685,8 @@ function sproutDetective(scene, root) {
 }
 
 // ===================================================================== 6
-function waterCycle(scene, root) {
+function waterCycle(scene, root, ctx, state) {
+  const STAGES = state.lv === 3 ? SNOW_CYCLE : CYCLE;
   const sea = MeshBuilder.CreateBox('sea', { width: 2.9, height: 0.14, depth: 2.4 }, scene);
   sea.position = V(1.6, 0.07, 0.3);
   sea.material = liveMat(scene, '#1c7ed6', { alpha: 0.92, emissive: 0.2 });
@@ -581,6 +703,11 @@ function waterCycle(scene, root) {
   snow.position = V(-2.1, 1.55, 0.75);
   snow.material = mat(scene, '#ffffff');
   snow.parent = root;
+  /** Snow cap size: 1 = normal; the top stays on the peak while it grows or melts. */
+  const setCap = (k) => {
+    snow.scaling.setAll(k);
+    snow.position.y = 1.81 - 0.26 * k;
+  };
   for (const [x, z] of [[-0.9, 0.9], [-0.5, 0.75], [-1.2, -0.3]]) {
     const tree = MeshBuilder.CreateCylinder('tree', { diameterTop: 0, diameterBottom: 0.3, height: 0.5, tessellation: 8 }, scene);
     tree.position = V(x, 0.45, z);
@@ -671,6 +798,7 @@ function waterCycle(scene, root) {
       { node: sky, dy: 0.42, text: () => 'Cold sky' },
       { node: cloud, dy: 0.5, text: (s) => (s.stage >= 2 ? 'Cloud' : '') },
       { node: sea, dy: 0.35, text: () => 'Sea' },
+      { node: mountain, dy: 0.95, text: () => (state.lv === 3 ? 'Mountain top: −5 °C' : '') },
       { node: river, dy: 0.25, text: () => 'River' },
     ],
     home: () => null,
@@ -680,7 +808,9 @@ function waterCycle(scene, root) {
       cloud.scaling.setAll(s >= 2 ? 1 : 0.01);
       cloud.position = MOUNTAIN_POS.clone();
       lerpColour(cloudMat, '#ffffff', s === 2 ? '#868e96' : '#ffffff', 1);
-      lerpColour(river.material, '#4dabf7', s >= 4 ? '#74c0fc' : '#4dabf7', 1);
+      lerpColour(river.material, '#4dabf7', s >= STAGES.length ? '#74c0fc' : '#4dabf7', 1);
+      const snowAt = STAGES.indexOf('snowfall');
+      setCap(snowAt < 0 || s <= snowAt ? 1 : s <= snowAt + 1 ? 1.7 : 0.8);
     },
     async play(events) {
       for (const e of events) {
@@ -700,6 +830,20 @@ function waterCycle(scene, root) {
         if (e.stage === 'precipitation') {
           await particles(MOUNTAIN_POS.add(V(0, -0.2, 0)), V(-1.9, 0.25, 0.5), '#339af0', 36, 2.2, 0.05, 2.2);
           await tween(scene, 0.5, (t) => lerpColour(cloudMat, '#868e96', '#ffffff', t));
+        }
+        if (e.stage === 'snowfall') {
+          await Promise.all([
+            particles(MOUNTAIN_POS.add(V(0, -0.2, 0)), V(-2.1, 1.3, 0.75), '#ffffff', 40, 2.6, 0.06),
+            tween(scene, 2.2, (t) => setCap(1 + 0.7 * t), 'inOut'),
+          ]);
+          await tween(scene, 0.5, (t) => lerpColour(cloudMat, '#868e96', '#ffffff', t));
+        }
+        if (e.stage === 'melting') {
+          await tween(scene, 0.3, (t) => sunNode.scaling.setAll(1 + Math.sin(t * Math.PI) * 0.25));
+          await Promise.all([
+            tween(scene, 1.6, (t) => setCap(1.7 - 0.9 * t), 'inOut'),
+            particles(V(-2.1, 1.4, 0.6), V(-1.75, 0.25, 0.3), '#74c0fc', 18, 1.8, 0.06),
+          ]);
         }
         if (e.stage === 'collection') {
           const path = new Path3D(riverPath);
@@ -735,5 +879,5 @@ export const STATIONS = {
   magnets: magnetDetective,
   'plant-growth': sproutDetective,
   'water-cycle': waterCycle,
+  ...NEW_STATIONS,
 };
-

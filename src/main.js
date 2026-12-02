@@ -2,15 +2,25 @@ import './style.css';
 import { Vector3, Matrix, TransformNode } from './scene/babylon.js';
 import { createLab } from './scene/lab.js';
 import { STATIONS } from './scene/stations.js';
+import { FUN_STATIONS } from './scene/stations-fun.js';
 import { createInteraction } from './scene/interaction.js';
 import { LOGIC } from './logic/experiments.js';
-import { EXPERIMENTS, SCIENCES, byId } from './data/content.js';
-import { migrate, complete, certificates, scoreQuiz, totalStars, allDone } from './logic/progress.js';
+import { EXPERIMENTS, SCIENCES, LEVEL_KINDS, byId } from './data/content.js';
+import {
+  migrate, complete, certificates, scoreQuiz, totalStars, MAX_STARS, LEVELS,
+  levelStars, levelDone, levelUnlocked, experimentUnlocked, inScience,
+  RANKS, COSMETICS, rankFor, nextRank, unlocked,
+} from './logic/progress.js';
+import {
+  ACTIVITY_LOGIC, REACTIONS, MEDALS, STICKERS, stickersEarned,
+  newDuel, duelQuestion, duelAnswer, duelOver, duelWinner, DUEL_ROUNDS, DUEL_SECONDS,
+  dayKey, mysteryFor, answerDaily,
+} from './logic/activities.js';
 import { createPlayvora } from './platform/playvora.js';
 import { h, $, stars } from './ui/dom.js';
 import { sfx, setSound } from './ui/sound.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.3.0';
 const NAME_KEY = 'little-scientist-lab-3d.name'; // device only, never synced
 
 const canvas = $('#scene');
@@ -21,7 +31,9 @@ const pv = createPlayvora();
 const app = {
   save: null,
   screen: 'home',
-  exp: null, // experiment id
+  exp: null, // experiment or activity id
+  kind: 'experiment', // 'experiment' | 'activity'
+  level: 1,
   state: null,
   station: null,
   root: null,
@@ -39,20 +51,26 @@ function readName() {
 function writeName(n) {
   try { localStorage.setItem(NAME_KEY, n); } catch { /* storage blocked: name lasts this session */ }
 }
+function applyCosmetics() {
+  const c = app.save.cosmetics;
+  lab.setBench(COSMETICS.bench.find((b) => b.id === c.bench).colour);
+  lab.setGadgets(c.gadgets);
+}
+const coatColour = () => COSMETICS.coat.find((c) => c.id === app.save.cosmetics.coat).colour;
 
 // ------------------------------------------------------------ interaction
+const L = () => (app.kind === 'activity' ? ACTIVITY_LOGIC[app.exp] : LOGIC[app.exp]);
 const input = createInteraction(lab, {
   busy: () => app.busy || app.screen !== 'lab',
-  getOptions: () => (app.exp ? LOGIC[app.exp].options(app.state) : { items: [], targets: [], controls: [] }),
+  getOptions: () => (app.exp ? L().options(app.state) : { items: [], targets: [], controls: [] }),
   onAction: (a, meta) => act(a, meta),
   onSelect: () => renderTray(),
-  onHint: () => toast(LOGIC[app.exp].steps[Math.min(LOGIC[app.exp].step(app.state), LOGIC[app.exp].steps.length - 1)].prompt, 'hint'),
+  onHint: () => toast(L().prompt(app.state), 'hint'),
 });
 
 async function act(action, meta = {}) {
   if (app.busy || !app.exp) return;
-  const L = LOGIC[app.exp];
-  const r = L.apply(app.state, action);
+  const r = L().apply(app.state, action);
   app.busy = true;
   renderTray();
   try {
@@ -69,21 +87,28 @@ async function act(action, meta = {}) {
     if (action.type === 'drop') await input.useItem(action.item, action.target);
     app.state = r.state;
     const playing = app.station.play(r.events, app.state);
-    if (action.type === 'drop') {
-      await Promise.all([playing, input.settle(action.item, app.state)]);
-    } else {
-      await playing;
-    }
+    if (action.type === 'drop') await Promise.all([playing, input.settle(action.item, app.state)]);
+    else await playing;
     sfx.good();
-    toast(r.feedback, 'good');
-    app.save = { ...app.save, inProgress: { id: app.exp, state: app.state, phase: 'lab' } };
-    await persist();
+    toast(r.feedback, r.events.some((e) => e.type === 'predict') ? 'hint' : 'good');
+    if (app.kind === 'activity') {
+      const before = stickersEarned(app.save);
+      const a = { ...app.save.activities };
+      if (app.exp === 'potion-mixer') a.potions = [...app.state.found];
+      if (app.exp === 'rocket-launch') a.rocketBest = Math.max(a.rocketBest, app.state.best);
+      app.save = { ...app.save, activities: a };
+      await persist();
+      awardStickers(before);
+    } else {
+      app.save = { ...app.save, inProgress: { id: app.exp, level: app.level, state: app.state, phase: 'lab' } };
+      await persist();
+    }
   } finally {
     app.busy = false;
     renderLab();
   }
-  if (L.done(app.state)) {
-    await new Promise((res) => setTimeout(res, 1400));
+  if (app.kind === 'experiment' && L().done(app.state)) {
+    await new Promise((res) => setTimeout(res, 1600));
     if (app.screen === 'lab') startQuiz();
   }
 }
@@ -122,14 +147,14 @@ function toast(text, kind = 'good') {
   el.textContent = text;
   el.setAttribute('role', kind === 'nope' ? 'alert' : 'status');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), kind === 'nope' ? 3200 : 4200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), kind === 'nope' ? 3400 : Math.max(4200, text.length * 55));
 }
 
 // ------------------------------------------------------------ modal
-function modal(content, { label = 'Dialog', wide = false, onClose = null } = {}) {
+function modal(content, { label = 'Dialog', wide = false } = {}) {
   const root = $('#modal');
   root.replaceChildren(
-    h('div.backdrop', { onclick: onClose ? () => { closeModal(); onClose(); } : null }),
+    h('div.backdrop'),
     h(`div.card${wide ? '.wide' : ''}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, content),
   );
   root.hidden = false;
@@ -140,12 +165,23 @@ function closeModal() {
   $('#modal').replaceChildren();
 }
 
+// ------------------------------------------------------------ HUD pieces
+function rankBadge() {
+  const total = totalStars(app.save);
+  const r = rankFor(total);
+  return h('button.rank', { onclick: showMyLab, 'data-test': 'mylab', 'aria-label': `${r.title}, ${total} stars. Open My Lab` },
+    h('span.coat', { style: { '--coat': coatColour() }, 'aria-hidden': 'true' }),
+    h('span.rank-text', {}, h('b', {}, r.title), h('small', {}, `★ ${total} / ${MAX_STARS}`)));
+}
+
 // ------------------------------------------------------------ home
 function showHome() {
   app.screen = 'home';
   leaveStation();
+  lab.showGadgetShelf(true);
   closeModal();
   $('#tray').hidden = true;
+  document.documentElement.style.setProperty('--tray-h', '0px');
   $('#prompt').hidden = true;
   const s = app.save;
   const certs = certificates(s);
@@ -153,30 +189,83 @@ function showHome() {
   $('#hud').replaceChildren(
     h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }, '⚗'), h('span', {}, 'Little Scientist Lab')),
     h('div.hud-right', {},
-      h('span.total', { 'aria-label': `${totalStars(s)} stars collected` }, `★ ${totalStars(s)} / 18`),
+      rankBadge(),
       h('button.ghost', { onclick: showCertificates, 'data-test': 'certs' }, `Certificates (${certs.length})`),
       h('button.ghost.small', { onclick: parentalGate, 'data-test': 'grownups' }, 'Grown-ups'),
     ),
   );
+  const nr = nextRank(totalStars(s));
+  const ac = s.activities;
+  const today = dayKey();
+  const funCards = [
+    { id: 'potion-mixer', title: 'Potion Mixer', art: '⚗️', sub: `Mix anything! ${ac.potions.length} / ${REACTIONS.length} potions discovered`, go: () => enterActivity('potion-mixer') },
+    { id: 'rocket-launch', title: 'Rocket Launch', art: '🚀', sub: ac.rocketBest ? `Best: ${ac.rocketBest} m. Can you reach gold at ${MEDALS[2].height} m?` : 'Design a rocket and launch it sky high', go: () => enterActivity('rocket-launch') },
+    { id: 'duel', title: 'Family Quiz Duel', art: '🏆', sub: 'Two players, one device: kids vs grown-ups!', go: showDuelSetup },
+    { id: 'daily', title: 'Daily Mystery', art: '🔍', sub: ac.daily.last === today ? `Solved today · streak ${ac.daily.streak}` : 'A new science puzzle every day', badge: ac.daily.last === today ? null : 'New today', go: showDaily },
+    { id: 'stickers', title: 'Sticker Book', art: '📒', sub: `${stickersEarned(s).length} of ${STICKERS.length} stickers collected`, go: showStickers },
+  ];
   const home = h('div.home', {},
-    h('p.lead', {}, allDone(s) ? 'You finished every experiment. Replay any of them to beat your stars!' : 'Pick an experiment. Finish both in a science to earn its certificate.'),
+    h('section.fun', { 'aria-label': 'Play and discover' },
+      h('h2', {}, 'Play & discover'),
+      h('div.fun-grid', {}, funCards.map((c) => h('button.fun-card', { onclick: () => { sfx.tap(); c.go(); }, 'data-fun': c.id },
+        h('span.fun-art', { 'aria-hidden': 'true' }, c.art),
+        h('span.fun-body', {}, h('b', {}, c.title), h('small', {}, c.sub)),
+        c.badge ? h('span.fun-badge', {}, c.badge) : null)))),
+    h('p.lead', {}, nr ? `Collect ${nr.stars - totalStars(s)} more ★ to become ${nr.title}!` : 'You are a Professor! Replay any level to beat your stars.'),
     h('div.sciences', {}, SCIENCES.map((sc) =>
       h('section.science', { style: { '--c': sc.colour } },
         h('h2', {}, sc.label),
-        EXPERIMENTS.filter((e) => e.science === sc.id).map((e) => {
-          const done = s.completed[e.id];
+        inScience(sc.id).map((e, k, all) => {
+          const open = experimentUnlocked(s, e.id);
           const cont = ip?.id === e.id;
-          return h('button.exp', { onclick: () => openExperiment(e.id), 'data-exp': e.id },
-            h('span.exp-title', {}, e.title),
-            h('span.exp-sum', {}, e.summary),
-            h('span.exp-foot', {}, done ? stars(done.stars) : h('span.new', {}, 'New'), h('span.go', {}, cont ? 'Continue' : done ? 'Play again' : 'Start')),
-          );
+          const doneLv = LEVELS.filter((lv) => levelDone(s, e.id, lv)).length;
+          return h(`button.exp${open ? '' : '.locked'}`, {
+            onclick: () => (open ? showLevels(e.id) : toast(`Finish level 1 of ${all[k - 1].title} to unlock this.`, 'hint')),
+            'data-exp': e.id, 'aria-disabled': open ? null : 'true',
+          },
+          h('span.exp-title', {}, open ? e.title : `🔒 ${e.title}`),
+          h('span.exp-sum', {}, open ? e.summary : `Unlocks after level 1 of ${all[k - 1].title}.`),
+          h('span.exp-foot', {},
+            h('span.pips', { 'aria-label': `${doneLv} of 3 levels done` }, LEVELS.map((lv) => {
+              const st = levelStars(s, e.id, lv);
+              return h(`span.pip${st !== undefined ? '.done' : levelUnlocked(s, e.id, lv) ? '.open' : ''}`, { title: `Level ${lv}` }, st !== undefined ? `${lv}★${st}` : `${lv}`);
+            })),
+            open ? h('span.go', {}, cont ? 'Continue' : doneLv === 3 ? 'Play again' : doneLv ? 'Next level' : 'Start') : null,
+          ));
         }),
       ))),
   );
   $('#screen').replaceChildren(home);
   $('#screen').hidden = false;
   setLabels([]);
+}
+
+function showLevels(id) {
+  sfx.tap();
+  const e = byId[id];
+  const s = app.save;
+  const ip = s.inProgress;
+  modal(h('div.levels', {},
+    h('p.sub', {}, SCIENCES.find((x) => x.id === e.science).label),
+    h('h2', {}, e.title),
+    h('div.level-list', {}, LEVELS.map((lv) => {
+      const meta = e.levels[lv - 1];
+      const open = levelUnlocked(s, id, lv);
+      const st = levelStars(s, id, lv);
+      const cont = ip?.id === id && ip.level === lv;
+      return h(`button.level${open ? '' : '.locked'}`, {
+        'data-level': lv, disabled: !open,
+        onclick: () => openLevel(id, lv),
+      },
+      h('span.lv-num', {}, `${lv}`),
+      h('span.lv-body', {},
+        h('span.lv-kind', {}, `Level ${lv} · ${LEVEL_KINDS[lv - 1]}`),
+        h('span.lv-name', {}, meta.name),
+        h('span.lv-goal', {}, open ? meta.goal : `Finish level ${lv - 1} to unlock.`)),
+      h('span.lv-end', {}, cont ? h('span.go', {}, 'Continue') : st !== undefined ? stars(st) : open ? h('span.go', {}, 'Start') : '🔒'));
+    })),
+    h('div.row.end', {}, h('button.ghost', { onclick: closeModal }, 'Back')),
+  ), { label: `${e.title} levels` });
 }
 
 // ------------------------------------------------------------ experiment
@@ -190,36 +279,36 @@ function leaveStation() {
   setLabels([]);
 }
 
-function openExperiment(id) {
+function openLevel(id, lv) {
   sfx.tap();
   const ip = app.save.inProgress;
-  if (ip?.id === id) {
-    if (ip.phase === 'quiz') return enterLab(id, ip.state, true);
-    return enterLab(id, ip.state);
-  }
-  showSafety(id);
+  if (ip?.id === id && ip.level === lv) return enterLab(id, lv, ip.state, ip.phase === 'quiz');
+  showSafety(id, lv);
 }
 
-function showSafety(id) {
+function showSafety(id, lv) {
   const e = byId[id];
   modal(h('div.safety', {},
     h('div.badge', { 'aria-hidden': 'true' }, '🥽'),
     h('h2', {}, 'Safety first'),
-    h('p.sub', {}, e.title),
+    h('p.sub', {}, `${e.title} · Level ${lv}: ${e.levels[lv - 1].name}`),
     h('ul', {}, e.safety.map((t) => h('li', {}, t))),
     h('div.row', {},
-      h('button.ghost', { onclick: () => { closeModal(); } }, 'Back'),
-      h('button.primary', { 'data-test': 'safe', onclick: () => { closeModal(); enterLab(id, LOGIC[id].init()); } }, 'I will be careful'),
+      h('button.ghost', { onclick: () => showLevels(id) }, 'Back'),
+      h('button.primary', { 'data-test': 'safe', onclick: () => { closeModal(); enterLab(id, lv, LOGIC[id].init(lv)); } }, 'I will be careful'),
     ),
   ), { label: 'Safety first' });
 }
 
-function enterLab(id, state, toQuiz = false) {
+function enterLab(id, lv, state, toQuiz = false, kind = 'experiment') {
   leaveStation();
+  app.kind = kind;
   app.exp = id;
+  app.level = lv;
   app.state = state;
+  lab.showGadgetShelf(false);
   app.root = new TransformNode(`station-${id}`, scene);
-  app.station = STATIONS[id](scene, app.root, { shadows });
+  app.station = (app.kind === 'activity' ? FUN_STATIONS : STATIONS)[id](scene, app.root, { shadows, camera }, state);
   for (const m of app.root.getChildMeshes()) {
     shadows.addShadowCaster(m);
     m.receiveShadows = false;
@@ -231,24 +320,54 @@ function enterLab(id, state, toQuiz = false) {
   $('#screen').hidden = true;
   closeModal();
   renderLab();
-  app.save = { ...app.save, inProgress: { id, state, phase: toQuiz ? 'quiz' : 'lab' } };
+  if (app.kind === 'activity') {
+    toast(id === 'potion-mixer' ? 'Drag ingredients into the cauldron. Find all the potions!' : 'Pick your parts with the buttons, then launch!', 'hint');
+    return;
+  }
+  app.save = { ...app.save, inProgress: { id, level: lv, state, phase: toQuiz ? 'quiz' : 'lab' } };
   persist();
   if (toQuiz) startQuiz();
+  else toast(byId[id].levels[lv - 1].goal, 'hint');
+}
+
+const ACTIVITY_TITLES = { 'potion-mixer': 'Potion Mixer', 'rocket-launch': 'Rocket Launch' };
+const ACTIVITY_SAFETY = {
+  'potion-mixer': ['In real life, only mix kitchen liquids with a grown-up, and never mix cleaning products: some make dangerous gases.', 'Never drink a potion!'],
+  'rocket-launch': ['Real model rockets are launched outdoors with a grown-up, far from people, trees and buildings.', 'Never stand over a rocket on the launch pad.'],
+};
+function enterActivity(id) {
+  modal(h('div.safety', {},
+    h('div.badge', { 'aria-hidden': 'true' }, '🥽'),
+    h('h2', {}, 'Safety first'),
+    h('p.sub', {}, ACTIVITY_TITLES[id]),
+    h('ul', {}, ACTIVITY_SAFETY[id].map((t) => h('li', {}, t))),
+    h('div.row', {},
+      h('button.ghost', { onclick: closeModal }, 'Back'),
+      h('button.primary', { 'data-test': 'safe', onclick: () => {
+        const st = ACTIVITY_LOGIC[id].init();
+        if (id === 'potion-mixer') st.found = [...app.save.activities.potions];
+        if (id === 'rocket-launch') st.best = app.save.activities.rocketBest;
+        enterLab(id, 1, st, false, 'activity');
+      } }, 'I will be careful'),
+    ),
+  ), { label: 'Safety first' });
 }
 
 function renderLab() {
   if (app.screen !== 'lab' && app.screen !== 'quiz') return;
-  const e = byId[app.exp];
-  const L = LOGIC[app.exp];
-  const i = L.step(app.state);
+  const steps = L().steps(app.state);
+  const i = L().step(app.state);
+  const predicting = !!L().pending(app.state);
+  const fun = app.kind === 'activity';
   $('#hud').replaceChildren(
     h('button.ghost', { onclick: showHome, 'aria-label': 'Back to all experiments', 'data-test': 'home' }, '‹ Lab'),
-    h('div.title', {}, e.title),
-    h('div.hud-right', {}, h('span.steps', {}, i < L.steps.length ? `Step ${i + 1} of ${L.steps.length}` : 'All done!')),
+    h('div.title', {}, fun ? ACTIVITY_TITLES[app.exp] : `${byId[app.exp].title} · L${app.level}`),
+    h('div.hud-right', {}, h('span.steps', {}, fun ? 'Free play' : predicting ? 'Predict!' : i < steps.length ? `Step ${i + 1} of ${steps.length}` : 'All done!')),
   );
   const p = $('#prompt');
   p.hidden = false;
-  p.textContent = i < L.steps.length ? L.steps[i].prompt : 'Great work! Time for a quick quiz.';
+  p.classList.toggle('predict', predicting);
+  p.textContent = i < steps.length ? L().prompt(app.state) : 'Great work! Time for a quick quiz.';
   renderTray();
 }
 
@@ -256,9 +375,10 @@ function renderTray() {
   const tray = $('#tray');
   if (app.screen !== 'lab') {
     tray.hidden = true;
+    document.documentElement.style.setProperty('--tray-h', '0px');
     return;
   }
-  const o = LOGIC[app.exp].options(app.state);
+  const o = L().options(app.state);
   const sel = input.selected;
   tray.hidden = !(o.items.length || o.controls.length);
   const kids = [];
@@ -281,25 +401,40 @@ function renderTray() {
     }
   }
   if (o.controls.length) {
-    kids.push(h('div.tray-row', { role: 'group', 'aria-label': 'Controls' },
-      o.controls.map((c) => h(`button.chip.control${c.pressed ? '.on' : ''}`, {
-        'data-control': c.id, disabled: app.busy, 'aria-pressed': c.pressed === undefined ? null : String(!!c.pressed),
-        onclick: () => act({ type: 'control', id: c.id }),
-      }, c.label))));
+    const chip = (c) => h(`button.chip.control${c.pressed ? '.on' : ''}`, {
+      'data-control': c.id, disabled: app.busy, 'aria-pressed': c.pressed === undefined ? null : String(!!c.pressed),
+      onclick: () => act({ type: 'control', id: c.id }),
+    }, c.label);
+    if (o.controls.length > 6) {
+      // Many controls (the rocket designer): one row per kind of choice.
+      const groups = new Map();
+      for (const c of o.controls) {
+        const k = c.id.includes('-') ? c.id.split('-')[0] : c.id;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(c);
+      }
+      kids.push(h('div.tray-grid', { role: 'group', 'aria-label': 'Controls' }, [...groups.values()].map((g) => h('div.tray-row.compact', {}, g.map(chip)))));
+    } else {
+      kids.push(h('div.tray-row', { role: 'group', 'aria-label': 'Controls' }, o.controls.map(chip)));
+    }
   }
   tray.replaceChildren(...kids);
+  // Keep messages just above the tray, however tall it is.
+  document.documentElement.style.setProperty('--tray-h', `${tray.hidden ? 0 : tray.offsetHeight}px`);
 }
 
 // ------------------------------------------------------------ quiz
 function startQuiz() {
   app.screen = 'quiz';
   $('#tray').hidden = true;
-  app.save = { ...app.save, inProgress: { id: app.exp, state: app.state, phase: 'quiz' } };
+  document.documentElement.style.setProperty('--tray-h', '0px');
+  app.save = { ...app.save, inProgress: { id: app.exp, level: app.level, state: app.state, phase: 'quiz' } };
   persist();
   const e = byId[app.exp];
+  const quiz = e.levels[app.level - 1].quiz;
   const answers = [];
   const ask = (qi) => {
-    const q = e.quiz[qi];
+    const q = quiz[qi];
     let picked = null;
     const feedback = h('p.explain', { 'aria-live': 'polite' });
     const next = h('button.primary', { hidden: true, 'data-test': 'next', onclick: () => (qi < 2 ? ask(qi + 1) : finishQuiz(answers)) }, qi < 2 ? 'Next question' : 'See my stars');
@@ -322,7 +457,7 @@ function startQuiz() {
       },
     }, o));
     modal(h('div.quiz', {},
-      h('p.sub', {}, `${e.title} · Question ${qi + 1} of 3`),
+      h('p.sub', {}, `${e.title} · Level ${app.level} · Question ${qi + 1} of 3`),
       h('h2', {}, q.q),
       h('div.options', {}, opts),
       feedback,
@@ -334,27 +469,260 @@ function startQuiz() {
 
 async function finishQuiz(answers) {
   const e = byId[app.exp];
-  const n = scoreQuiz(e.quiz, answers);
+  const lv = app.level;
+  const n = scoreQuiz(e.levels[lv - 1].quiz, answers);
+  const stickersBefore = stickersEarned(app.save);
   const before = new Set(certificates(app.save).map((c) => c.id));
-  app.save = complete(app.save, e.id, n);
+  const rankBefore = rankFor(totalStars(app.save));
+  const unlockedBefore = new Set(EXPERIMENTS.filter((x) => experimentUnlocked(app.save, x.id)).map((x) => x.id));
+  app.save = complete(app.save, e.id, lv, n);
   await persist();
-  await pv.unlockAchievement(`done-${e.id}`);
-  if (n === 3) await pv.unlockAchievement(`perfect-${e.id}`);
+  await pv.unlockAchievement(`done-${e.id}-l${lv}`);
+  if (n === 3) await pv.unlockAchievement(`perfect-${e.id}-l${lv}`);
   const fresh = certificates(app.save).filter((c) => !before.has(c.id));
   for (const c of fresh) await pv.unlockAchievement(`certificate-${c.id}`);
+  const rankAfter = rankFor(totalStars(app.save));
+  const rankUp = rankAfter.id !== rankBefore.id;
+  if (rankUp) await pv.unlockAchievement(`rank-${rankAfter.id}`);
+  const newExp = EXPERIMENTS.filter((x) => experimentUnlocked(app.save, x.id) && !unlockedBefore.has(x.id));
+  const rewards = rankUp ? Object.values(COSMETICS).flat().filter((c) => c.rank === rankAfter.id).map((c) => c.label) : [];
   sfx.done();
+  setTimeout(() => awardStickers(stickersBefore), 400);
+  const nextLv = lv < 3 && levelUnlocked(app.save, e.id, lv + 1) ? lv + 1 : null;
+  const goNext = () => { closeModal(); showSafety(e.id, nextLv); };
   modal(h('div.result', {},
-    h('h2', {}, n === 3 ? 'Perfect score!' : n === 2 ? 'Great job!' : n === 1 ? 'Good try!' : 'Experiment complete!'),
+    h('h2', {}, n === 3 ? 'Perfect score!' : n === 2 ? 'Great job!' : n === 1 ? 'Good try!' : 'Level complete!'),
     h('div.big-stars', {}, stars(n)),
-    h('p', {}, `You answered ${n} of 3 questions correctly.`),
+    h('p', {}, `Level ${lv} done. You answered ${n} of 3 questions correctly.`),
+    rankUp ? h('div.rank-up', {},
+      h('span.coat.big', { style: { '--coat': coatColour() }, 'aria-hidden': 'true' }),
+      h('div', {}, h('b', {}, `New rank: ${rankAfter.title}!`), rewards.length ? h('span', {}, `Unlocked: ${rewards.join(', ')}. Open My Lab to use them.`) : null)) : null,
+    newExp.length ? h('p.new-cert', {}, `New experiment unlocked: ${newExp.map((x) => x.title).join(' and ')}!`) : null,
     fresh.length ? h('p.new-cert', {}, `New certificate: ${fresh.map((c) => c.title).join(' and ')}!`) : null,
     h('div.row', {},
-      h('button.ghost', { onclick: () => { closeModal(); app.save = { ...app.save, inProgress: null }; persist(); showSafety(e.id); } }, 'Try again'),
-      fresh.length
-        ? h('button.primary', { 'data-test': 'cert-now', onclick: () => { showHome(); showCertificate(fresh[fresh.length - 1]); } }, 'Get my certificate')
+      h('button.ghost', { 'data-test': 'retry', onclick: () => { closeModal(); app.save = { ...app.save, inProgress: null }; persist(); showSafety(e.id, lv); } }, 'Try again'),
+      fresh.length ? h('button.ghost', { 'data-test': 'cert-now', onclick: () => { showHome(); showCertificate(fresh[fresh.length - 1]); } }, 'Get my certificate') : null,
+      nextLv
+        ? h('button.primary', { 'data-test': 'next-level', onclick: goNext }, `Level ${nextLv}: ${e.levels[nextLv - 1].name}`)
         : h('button.primary', { 'data-test': 'to-lab', onclick: showHome }, 'Back to the lab'),
     ),
   ), { label: 'Results' });
+}
+
+// ------------------------------------------------------------ stickers
+function awardStickers(before) {
+  const fresh = stickersEarned(app.save).filter((id) => !before.includes(id));
+  if (!fresh.length) return;
+  const st = STICKERS.filter((x) => fresh.includes(x.id));
+  for (const x of st) pv.unlockAchievement(`sticker-${x.id}`);
+  const el = h('div.sticker-pop', { role: 'status' }, h('span.sticker-art', { 'aria-hidden': 'true' }, st[0].art), h('span', {}, h('b', {}, fresh.length > 1 ? `${fresh.length} new stickers!` : 'New sticker!'), h('small', {}, st.map((x) => x.name).join(', '))));
+  document.body.append(el);
+  sfx.done();
+  setTimeout(() => el.classList.add('show'), 20);
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 3800);
+}
+
+function showStickers() {
+  const got = new Set(stickersEarned(app.save));
+  const detail = h('p.sticker-detail', { 'aria-live': 'polite' }, 'Tap a sticker to read about it.');
+  modal(h('div.stickers', {},
+    h('h2', {}, 'Sticker Book'),
+    h('p.sub', {}, `${got.size} of ${STICKERS.length} collected`),
+    h('div.sticker-grid', {}, STICKERS.map((x) => {
+      const has = got.has(x.id);
+      return h(`button.sticker${has ? '.got' : ''}`, {
+        'data-sticker': x.id, 'aria-label': has ? x.name : `Locked: ${x.how}`,
+        onclick: () => { detail.textContent = has ? `${x.name}: ${x.fact}` : `Locked. ${x.how}`; },
+      }, h('span.sticker-art', { 'aria-hidden': 'true' }, has ? x.art : '?'), h('small', {}, has ? x.name : '???'));
+    })),
+    detail,
+    h('div.row.end', {}, h('button.primary', { onclick: () => { closeModal(); showHome(); } }, 'Close')),
+  ), { label: 'Sticker Book', wide: true });
+}
+
+// ------------------------------------------------------------ Daily Mystery
+function showDaily() {
+  const key = dayKey();
+  const m = mysteryFor(key);
+  const d = app.save.activities.daily;
+  const done = d.last === key;
+  const out = h('p.explain', { 'aria-live': 'polite' }, done ? `${d.lastCorrect ? 'You got it! ' : 'Not this time. '}${m.explain}` : '');
+  const opts = m.options.map((o, i) => h(`button.option${done && i === m.answer ? '.right' : ''}`, {
+    'data-option': i, disabled: done,
+    onclick: async () => {
+      const before = stickersEarned(app.save);
+      const r = answerDaily(app.save.activities.daily, key, i);
+      app.save = { ...app.save, activities: { ...app.save.activities, daily: r.daily } };
+      await persist();
+      r.correct ? sfx.good() : sfx.nope();
+      opts.forEach((b, bi) => {
+        b.disabled = true;
+        if (bi === m.answer) b.classList.add('right');
+        else if (bi === i) b.classList.add('wrong');
+      });
+      out.textContent = `${r.correct ? 'You got it! ' : 'Not this time. '}${m.explain}`;
+      streak.textContent = `Streak: ${r.daily.streak} day${r.daily.streak === 1 ? '' : 's'} · best ${r.daily.best}`;
+      awardStickers(before);
+    },
+  }, o));
+  const streak = h('p.sub', {}, `Streak: ${d.streak} day${d.streak === 1 ? '' : 's'} · best ${d.best}`);
+  modal(h('div.daily', {},
+    h('p.sub', {}, `Daily Mystery · ${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`),
+    h('h2', {}, m.q),
+    h('div.options', {}, opts),
+    out,
+    streak,
+    h('p.small', {}, done ? 'Come back tomorrow for a new mystery!' : 'Talk it over with your family before you answer!'),
+    h('div.row.end', {}, h('button.primary', { onclick: () => { closeModal(); showHome(); } }, 'Close')),
+  ), { label: 'Daily Mystery' });
+}
+
+// ------------------------------------------------------------ Family Quiz Duel
+function showDuelSetup() {
+  const players = [{ name: '', level: 'kid' }, { name: '', level: 'grown-up' }];
+  const rows = players.map((p, i) => {
+    const name = h('input', { type: 'text', maxLength: 14, placeholder: `Player ${i + 1}`, 'aria-label': `Player ${i + 1} name`, autocomplete: 'off', 'data-test': `p${i}-name` });
+    name.addEventListener('input', () => { p.name = name.value.trim(); });
+    const btn = (lvl, label) => h(`button.chip${p.level === lvl ? '.on' : ''}`, {
+      'data-test': `p${i}-${lvl}`, 'aria-pressed': String(p.level === lvl),
+      onclick: (ev) => {
+        p.level = lvl;
+        ev.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => { const on = c === ev.currentTarget; c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on)); });
+      },
+    }, label);
+    return h('div.duel-player', {}, h('b', {}, `Player ${i + 1}`), name, h('div.duel-levels', {}, btn('kid', 'Kid questions'), btn('grown-up', 'Grown-up questions')));
+  });
+  modal(h('div.duel', {},
+    h('h2', {}, 'Family Quiz Duel'),
+    h('p', {}, `${DUEL_ROUNDS} questions each, taking turns. Answer fast for bonus points! Kids get questions from the lab; grown-ups get harder ones.`),
+    rows,
+    h('p.small', {}, 'Names are only used for this game and are not saved.'),
+    h('div.row', {}, h('button.ghost', { onclick: closeModal }, 'Cancel'), h('button.primary', { 'data-test': 'duel-start', onclick: () => {
+      const d = newDuel(players.map((p, i) => ({ name: p.name || `Player ${i + 1}`, level: p.level })));
+      duelPass(d);
+    } }, 'Start the duel')),
+  ), { label: 'Family Quiz Duel' });
+}
+
+function duelScores(d) {
+  return h('div.duel-scores', {}, d.players.map((p, i) => h(`span${d.turn === i ? '.turn' : ''}`, {}, h('b', {}, p.name), ` ${p.score}`)));
+}
+
+function duelPass(d) {
+  const p = d.players[d.turn];
+  modal(h('div.duel', {},
+    duelScores(d),
+    h('div.pass', {}, h('span.pass-art', { 'aria-hidden': 'true' }, '📱'), h('h2', {}, `Pass to ${p.name}!`), h('p.sub', {}, `Question ${p.answers.length + 1} of ${DUEL_ROUNDS} · ${p.level === 'grown-up' ? 'Grown-up' : 'Kid'} question`)),
+    h('div.row.end', {}, h('button.primary', { 'data-test': 'duel-ready', onclick: () => duelAsk(d) }, `I'm ${p.name}, ready!`)),
+  ), { label: 'Pass the device' });
+}
+
+let duelTimer = null;
+function duelAsk(d) {
+  const q = duelQuestion(d);
+  let left = DUEL_SECONDS;
+  let answered = false;
+  const bar = h('div.timer-bar');
+  const fb = h('p.explain', { 'aria-live': 'polite' });
+  const next = h('button.primary', { hidden: true, 'data-test': 'duel-next' });
+  const finish = (choice) => {
+    if (answered) return;
+    answered = true;
+    clearInterval(duelTimer);
+    const r = duelAnswer(d, choice, left);
+    r.correct ? sfx.good() : sfx.nope();
+    opts.forEach((b, i) => {
+      b.disabled = true;
+      if (i === q.answer) b.classList.add('right');
+      else if (i === choice) b.classList.add('wrong');
+    });
+    fb.textContent = `${choice === -1 ? 'Time’s up! ' : r.correct ? `Correct! +${r.pts} points. ` : 'Not quite. '}${q.explain}`;
+    next.textContent = duelOver(r.duel) ? 'See who won!' : 'Next player';
+    next.hidden = false;
+    next.onclick = () => (duelOver(r.duel) ? duelEnd(r.duel) : duelPass(r.duel));
+    next.focus();
+  };
+  const opts = q.options.map((o, i) => h('button.option', { 'data-option': i, onclick: () => finish(i) }, o));
+  modal(h('div.duel', {},
+    duelScores(d),
+    h('p.sub', {}, `${d.players[d.turn].name} · question ${d.players[d.turn].answers.length + 1} of ${DUEL_ROUNDS}`),
+    h('div.timer', { 'aria-hidden': 'true' }, bar),
+    h('h2', {}, q.q),
+    h('div.options', {}, opts),
+    fb,
+    h('div.row.end', {}, next),
+  ), { label: 'Duel question' });
+  clearInterval(duelTimer);
+  duelTimer = setInterval(() => {
+    left = Math.max(0, left - 0.1);
+    bar.style.width = `${(left / DUEL_SECONDS) * 100}%`;
+    if (left <= 0) finish(-1);
+  }, 100);
+}
+
+async function duelEnd(d) {
+  const w = duelWinner(d);
+  const before = stickersEarned(app.save);
+  if (w !== null) {
+    app.save = { ...app.save, activities: { ...app.save.activities, duelWins: app.save.activities.duelWins + 1 } };
+    await persist();
+  }
+  sfx.done();
+  modal(h('div.duel.duel-end', {},
+    h('div.confetti', { 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => h('i', { style: { '--i': i } }))),
+    h('h2', {}, w === null ? 'It’s a tie!' : `${d.players[w].name} wins!`),
+    h('div.duel-final', {}, d.players.map((p, i) => h(`div${w === i ? '.win' : ''}`, {}, h('b', {}, p.name), h('span', {}, `${p.score} points`), h('small', {}, `${p.answers.filter((a) => a.correct).length} of ${DUEL_ROUNDS} right`)))),
+    h('div.row', {},
+      h('button.ghost', { onclick: () => { closeModal(); showHome(); } }, 'Back to the lab'),
+      h('button.primary', { 'data-test': 'duel-again', onclick: showDuelSetup }, 'Play again')),
+  ), { label: 'Duel results' });
+  awardStickers(before);
+}
+
+// ------------------------------------------------------------ My Lab (ranks & cosmetics)
+function showMyLab() {
+  sfx.tap();
+  const total = totalStars(app.save);
+  const r = rankFor(total);
+  const nr = nextRank(total);
+  const from = r.stars;
+  const pct = nr ? Math.round(((total - from) / (nr.stars - from)) * 100) : 100;
+  const pick = (kind, id) => {
+    const c = { ...app.save.cosmetics };
+    if (kind === 'gadget') c.gadgets = c.gadgets.includes(id) ? c.gadgets.filter((g) => g !== id) : [...c.gadgets, id];
+    else c[kind] = id;
+    app.save = { ...app.save, cosmetics: c };
+    applyCosmetics();
+    persist();
+    sfx.tap();
+    showMyLab();
+  };
+  const rankName = (id) => RANKS.find((x) => x.id === id).title;
+  const section = (kind, title) => h('section.cos', {},
+    h('h3', {}, title),
+    h('div.cos-list', {}, COSMETICS[kind].map((c) => {
+      const open = unlocked(app.save, kind, c.id);
+      const on = kind === 'gadget' ? app.save.cosmetics.gadgets.includes(c.id) : app.save.cosmetics[kind] === c.id;
+      return h(`button.cos-item${on ? '.on' : ''}${open ? '' : '.locked'}`, {
+        disabled: !open, 'aria-pressed': String(on), 'data-cos': `${kind}:${c.id}`,
+        onclick: () => pick(kind, c.id),
+      },
+      c.colour ? h('span.swatch', { style: { background: c.colour }, 'aria-hidden': 'true' }) : null,
+      h('span', {}, c.label),
+      open ? null : h('small', {}, `🔒 ${rankName(c.rank)}`));
+    })));
+  modal(h('div.mylab', {},
+    h('div.rank-head', {},
+      h('span.coat.big', { style: { '--coat': coatColour() }, 'aria-hidden': 'true' }),
+      h('div', {}, h('h2', {}, r.title), h('p.sub', {}, `★ ${total} of ${MAX_STARS} stars`))),
+    h('div.ladder', { role: 'list', 'aria-label': 'Rank ladder' }, RANKS.map((x) =>
+      h(`div.rung${total >= x.stars ? '.reached' : ''}${x.id === r.id ? '.current' : ''}`, { role: 'listitem' }, h('b', {}, x.title), h('small', {}, `${x.stars} ★`)))),
+    nr ? h('div.progress', { 'aria-label': `${pct}% of the way to ${nr.title}` }, h('div.bar', { style: { width: `${pct}%` } }), h('span', {}, `${nr.stars - total} ★ to ${nr.title}`)) : null,
+    section('coat', 'Lab coat'),
+    section('bench', 'Bench colour'),
+    section('gadget', 'Gadgets on the shelf'),
+    h('div.row.end', {}, h('button.primary', { onclick: closeModal }, 'Done')),
+  ), { label: 'My Lab', wide: true });
 }
 
 // ------------------------------------------------------------ certificates
@@ -364,7 +732,7 @@ function showCertificates() {
     h('h2', {}, 'Your certificates'),
     list.length
       ? h('div.cert-list', {}, list.map((c) => h('button.chip', { onclick: () => showCertificate(c) }, c.title)))
-      : h('p', {}, 'Finish both experiments in a science to earn its certificate. Finish all six to become a Master Scientist.'),
+      : h('p', {}, 'Finish level 1 of all three experiments in a science to earn its certificate. Finish all nine to become a Master Scientist, and every level to become a Lab Legend.'),
     h('div.row.end', {}, h('button.primary', { onclick: closeModal }, 'Close')),
   ), { label: 'Certificates' });
 }
@@ -382,14 +750,14 @@ function showCertificate(c) {
   const sc = SCIENCES.find((s) => s.id === c.id);
   const what = sc
     ? `for completing every ${sc.label.toLowerCase()} experiment in Little Scientist Lab`
-    : 'for completing all six experiments in Little Scientist Lab';
+    : c.id === 'legend' ? 'for completing all 27 levels of Little Scientist Lab' : 'for completing all nine experiments in Little Scientist Lab';
   const cert = h('div.certificate', { id: 'printable' },
     h('div.cert-top', {}, 'Certificate of Achievement'),
     h('div.cert-title', {}, c.title),
     h('div.cert-small', {}, 'This is awarded to'),
     shownName,
     h('div.cert-small', {}, what),
-    h('div.cert-foot', {}, h('span', {}, date), h('span', {}, `★ ${totalStars(app.save)} stars`)),
+    h('div.cert-foot', {}, h('span', {}, date), h('span', {}, `${rankFor(totalStars(app.save)).title} · ★ ${totalStars(app.save)}`)),
   );
   modal(h('div.cert-wrap', {},
     cert,
@@ -435,11 +803,13 @@ function grownUps() {
   modal(h('div.grownups', {},
     h('h2', {}, 'For grown-ups'),
     h('label.toggle', { for: 'snd' }, sound, ' Sound effects'),
+    h('h3', {}, 'How it works'),
+    h('p', {}, 'Nine experiments across chemistry, physics and biology. Each has three levels: Explore (guided), Predict (guess first, then test) and Challenge (a twist to solve). New experiments unlock one after another; stars from the quizzes raise the lab rank and unlock lab coats, bench colours and gadgets.'),
     h('h3', {}, 'Privacy'),
     h('p', {}, 'Little Scientist Lab has no ads, no accounts, no tracking and no in-app purchases. It collects no personal data. Progress and the name typed on a certificate are stored only on this device.'),
     pv.hosted ? h('p', {}, 'Because this copy runs on Playvora, star progress (not the name) is also saved to the signed-in Playvora account so it follows you between devices.') : null,
     h('h3', {}, 'Real-life experiments'),
-    h('p', {}, 'Every experiment can be done at home with kitchen items. Please supervise: the safety card before each one lists what to watch for.'),
+    h('p', {}, 'Every experiment can be done at home with household items. Please supervise: the safety card before each level lists what to watch for.'),
     h('h3', {}, 'Progress'),
     h('button.danger', {
       'data-test': 'reset',
@@ -449,6 +819,7 @@ function grownUps() {
           writeName('');
           app.save = migrate(null);
           setSound(true);
+          applyCosmetics();
           showHome();
           toast('Progress reset.', 'good');
         } else {
@@ -466,32 +837,31 @@ function grownUps() {
 async function boot() {
   app.save = migrate(await pv.load());
   setSound(app.save.sound);
+  applyCosmetics();
   showHome();
-  // A gentle idle sway on the home screen.
   let tt = 0;
   scene.onBeforeRenderObservable.add(() => {
-    if (app.screen !== 'home') return;
+    if (app.screen !== 'home') {
+      if (Math.abs(camera.alpha + Math.PI / 2) > 0.001) camera.alpha += (-Math.PI / 2 - camera.alpha) * 0.1;
+      return;
+    }
     tt += scene.getEngine().getDeltaTime() / 1000;
     camera.alpha = -Math.PI / 2 + Math.sin(tt * 0.25) * 0.12;
-  });
-  scene.onBeforeRenderObservable.add(() => {
-    if (app.screen !== 'home' && Math.abs(camera.alpha + Math.PI / 2) > 0.001) camera.alpha += (-Math.PI / 2 - camera.alpha) * 0.1;
   });
   lab.engine.runRenderLoop(() => scene.render());
   document.body.classList.add('ready');
 }
 boot();
 
-// Read-only hook for automated tests.
+// Read-only hooks for automated tests.
 window.__lab = {
-  snapshot: () => JSON.parse(JSON.stringify({ screen: app.screen, exp: app.exp, state: app.state, save: app.save, busy: app.busy })),
+  snapshot: () => JSON.parse(JSON.stringify({ screen: app.screen, kind: app.kind, exp: app.exp, level: app.level, state: app.state, save: app.save, busy: app.busy })),
   instant(on) { scene.__instant = !!on; },
-  /** Where a station thing is on screen, in page CSS pixels (for tests). */
+  /** Where a station thing is on screen, in page CSS pixels. */
   screenPos(kind, id) {
     const p = input.toScreen(kind, id);
     if (!p) return null;
     const r = canvas.getBoundingClientRect();
     return { x: p.x + r.left, y: p.y + r.top };
   },
-
 };
