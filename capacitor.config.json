@@ -1,0 +1,7 @@
+{
+  "appId": "com.zcsmartdigital.littlescientistlab",
+  "appName": "Little Scientist Lab",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" }
+}

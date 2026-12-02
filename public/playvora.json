@@ -1,0 +1,24 @@
+{
+  "id": "little-scientist-lab-3d",
+  "title": "Little Scientist Lab 3D",
+  "version": "0.1.0",
+  "studio": "ZC Smart Digital",
+  "roadmapNumber": 2,
+  "genre": ["educational", "science", "kids"],
+  "ageRating": "4+",
+  "audience": "children",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "engine": "Babylon.js 8",
+  "orientation": "any",
+  "input": ["touch", "mouse", "keyboard"],
+  "platforms": { "web": "full", "android": "capacitor", "ios": "capacitor" },
+  "playvora": { "sdk": "adapter-v1", "cloudSave": true, "achievements": true, "leaderboards": false, "analytics": false },
+  "monetization": { "ads": false, "purchases": false, "parentalGate": true },
+  "privacy": { "collectsPersonalData": false, "thirdPartySdks": [], "notes": "Progress is saved on the device; on Playvora, star progress syncs to the signed-in account. The certificate name never leaves the device." },
+  "achievements": [
+    "done-colour-change", "done-density-tower", "done-ramps", "done-magnets", "done-plant-growth", "done-water-cycle",
+    "perfect-colour-change", "perfect-density-tower", "perfect-ramps", "perfect-magnets", "perfect-plant-growth", "perfect-water-cycle",
+    "certificate-chemistry", "certificate-physics", "certificate-biology", "certificate-master"
+  ]
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#4c6ef5" />
+    <meta name="description" content="Little Scientist Lab 3D: six hands-on science experiments for kids, by ZC Smart Digital on Playvora." />
+    <title>Little Scientist Lab 3D</title>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Science lab bench" touch-action="none"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <header id="hud"></header>
+    <p id="prompt" hidden aria-live="polite"></p>
+    <main id="screen"></main>
+    <div id="toast" class="toast" role="status"></div>
+    <nav id="tray" hidden aria-label="Experiment tray"></nav>
+    <div id="modal" hidden></div>
+    <noscript>Little Scientist Lab needs JavaScript and WebGL to run.</noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
