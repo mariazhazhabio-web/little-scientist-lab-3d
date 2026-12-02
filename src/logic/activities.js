@@ -297,6 +297,10 @@ export const STICKERS = [
   { id: 'daily-1', art: '🔍', name: 'Mystery Solver', fact: 'Solved a Daily Mystery.', how: 'Answer a Daily Mystery correctly.' },
   { id: 'daily-3', art: '📅', name: 'Three-Day Streak', fact: 'Three days of mysteries in a row.', how: 'Play the Daily Mystery 3 days in a row.' },
   { id: 'daily-7', art: '🌟', name: 'Week of Wonder', fact: 'Seven days of mysteries in a row.', how: 'Play the Daily Mystery 7 days in a row.' },
+  { id: 'arcade-match', art: '⚛️', name: 'Element Master', fact: 'Every Element Match level cleared.', how: 'Clear all 15 Element Match levels.' },
+  { id: 'arcade-orbit', art: '🛰️', name: 'Space Navigator', fact: 'Every Orbit Slingshot level cleared.', how: 'Reach the station in all 12 Orbit Slingshot levels.' },
+  { id: 'arcade-germs', art: '🦠', name: 'Immune Hero', fact: 'Held off 10 waves of germs.', how: 'Clear wave 10 in Germ Defender.' },
+  { id: 'arcade-circuit', art: '⚡', name: 'Spark Engineer', fact: 'Every Circuit Rush level lit up.', how: 'Light up all 15 Circuit Rush levels.' },
 ];
 
 export function emptyActivities() {
@@ -315,6 +319,14 @@ export function stickersEarned(save) {
   if (a.daily.solved > 0) got.add('daily-1');
   if (a.daily.best >= 3) got.add('daily-3');
   if (a.daily.best >= 7) got.add('daily-7');
+  const ar = save.arcade;
+  if (ar) {
+    const cleared = (g, n) => Object.values(ar.games[g].levels).filter((v) => v > 0).length >= n;
+    if (cleared('match', 15)) got.add('arcade-match');
+    if (cleared('orbit', 12)) got.add('arcade-orbit');
+    if (ar.games.germs.stars >= 3) got.add('arcade-germs');
+    if (cleared('circuit', 15)) got.add('arcade-circuit');
+  }
   return STICKERS.filter((s) => got.has(s.id)).map((s) => s.id);
 }
 

@@ -1,7 +1,7 @@
 {
   "id": "little-scientist-lab-3d",
   "title": "Little Scientist Lab 3D",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "studio": "ZC Smart Digital",
   "roadmapNumber": 2,
   "genre": [
@@ -36,7 +36,8 @@
   "monetization": {
     "ads": false,
     "purchases": false,
-    "parentalGate": true
+    "parentalGate": true,
+    "virtualCurrency": "earned only, cosmetic only, no real-money purchase"
   },
   "privacy": {
     "collectsPersonalData": false,
@@ -116,7 +117,15 @@
     "sticker-duel",
     "sticker-daily-1",
     "sticker-daily-3",
-    "sticker-daily-7"
+    "sticker-daily-7",
+    "arcade-match-played",
+    "arcade-orbit-played",
+    "arcade-germs-played",
+    "arcade-circuit-played",
+    "sticker-arcade-match",
+    "sticker-arcade-orbit",
+    "sticker-arcade-germs",
+    "sticker-arcade-circuit"
   ],
   "content": {
     "experiments": 9,
@@ -127,6 +136,18 @@
       "Family Quiz Duel",
       "Daily Mystery",
       "Sticker Book"
+    ],
+    "arcade": [
+      "Element Match (15 levels)",
+      "Orbit Slingshot (12 levels)",
+      "Germ Defender (endless waves)",
+      "Circuit Rush (15 levels)"
+    ],
+    "meta": [
+      "Lab Coins (earned only)",
+      "Lab Shop (cosmetic only)",
+      "3 daily quests",
+      "optional break reminder"
     ]
   }
 }

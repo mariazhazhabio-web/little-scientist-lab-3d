@@ -100,7 +100,7 @@ describe('certificates and ranks', () => {
     const cheat = migrate({ ...s, version: 2, cosmetics: { coat: 'gold', bench: 'space', gadgets: ['rocket'] } });
     expect(cheat.cosmetics).toEqual({ coat: 'white', bench: 'blue', gadgets: [] });
     const rich = finishAll(emptySave(), [1, 2, 3]);
-    for (const kind of Object.keys(COSMETICS)) for (const c of COSMETICS[kind]) expect(unlocked(rich, kind, c.id)).toBe(true);
+    for (const kind of Object.keys(COSMETICS)) for (const c of COSMETICS[kind]) expect(unlocked(rich, kind, c.id)).toBe(!c.price); // shop items need coins, not stars
   });
 });
 

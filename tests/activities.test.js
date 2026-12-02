@@ -127,7 +127,7 @@ describe('Daily Mystery', () => {
 
 describe('Sticker Book', () => {
   it('has a sticker for every level and activity milestone', () => {
-    expect(STICKERS.length).toBe(27 + 9);
+    expect(STICKERS.length).toBe(27 + 9 + 4);
     expect(new Set(STICKERS.map((s) => s.id)).size).toBe(STICKERS.length);
   });
   it('earns stickers from levels and activities', () => {

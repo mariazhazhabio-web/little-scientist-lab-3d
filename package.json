@@ -1,13 +1,13 @@
 {
   "name": "little-scientist-lab-3d",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Little Scientist Lab 3D \u2014 Playvora Game 02 by ZC Smart Digital",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "node tests/e2e.mjs desktop && node tests/e2e.mjs phone && node tests/e2e-fun.mjs desktop && node tests/e2e-fun.mjs phone",
+    "test:e2e": "node tests/e2e.mjs desktop && node tests/e2e.mjs phone && node tests/e2e-fun.mjs desktop && node tests/e2e-fun.mjs phone && node tests/e2e-arcade.mjs desktop && node tests/e2e-arcade.mjs phone",
     "cap:sync": "vite build && npx cap sync"
   },
   "license": "UNLICENSED",

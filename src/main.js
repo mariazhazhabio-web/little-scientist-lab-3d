@@ -17,10 +17,12 @@ import {
   dayKey, mysteryFor, answerDaily,
 } from './logic/activities.js';
 import { createPlayvora } from './platform/playvora.js';
+import { createArcade } from './arcade/shell.js';
+import { GAMES, gameStars, maxGameStars, recordRound, ensureQuests, questEvent, claimQuest, QUESTS, QUEST_COINS, QUEST_BONUS, buy, SHOP } from './arcade/meta.js';
 import { h, $, stars } from './ui/dom.js';
 import { sfx, setSound } from './ui/sound.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const NAME_KEY = 'little-scientist-lab-3d.name'; // device only, never synced
 
 const canvas = $('#scene');
@@ -95,6 +97,10 @@ async function act(action, meta = {}) {
       const before = stickersEarned(app.save);
       const a = { ...app.save.activities };
       if (app.exp === 'potion-mixer') a.potions = [...app.state.found];
+      if (app.exp === 'potion-mixer' && r.events.some((e) => e.type === 'reaction')) {
+        app.save = { ...app.save, activities: a };
+        questToast(quest('potion'));
+      }
       if (app.exp === 'rocket-launch') a.rocketBest = Math.max(a.rocketBest, app.state.best);
       app.save = { ...app.save, activities: a };
       await persist();
@@ -190,6 +196,7 @@ function showHome() {
     h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }, '⚗'), h('span', {}, 'Little Scientist Lab')),
     h('div.hud-right', {},
       rankBadge(),
+      h('span.coins-chip', { 'aria-label': `${s.arcade.coins} lab coins`, 'data-test': 'coins' }, h('i', { 'aria-hidden': 'true' }), `${s.arcade.coins}`),
       h('button.ghost', { onclick: showCertificates, 'data-test': 'certs' }, `Certificates (${certs.length})`),
       h('button.ghost.small', { onclick: parentalGate, 'data-test': 'grownups' }, 'Grown-ups'),
     ),
@@ -204,7 +211,44 @@ function showHome() {
     { id: 'daily', title: 'Daily Mystery', art: '🔍', sub: ac.daily.last === today ? `Solved today · streak ${ac.daily.streak}` : 'A new science puzzle every day', badge: ac.daily.last === today ? null : 'New today', go: showDaily },
     { id: 'stickers', title: 'Sticker Book', art: '📒', sub: `${stickersEarned(s).length} of ${STICKERS.length} stickers collected`, go: showStickers },
   ];
+  app.save = { ...app.save, arcade: ensureQuests(app.save.arcade, today) };
+  const ar = app.save.arcade;
+  const ARC = [
+    { id: 'match', art: '⚛️', tag: 'Puzzle', blurb: 'Swap elements, chain combos', colour: '#7048e8' },
+    { id: 'orbit', art: '🛰️', tag: 'Physics', blurb: 'Slingshot round planets', colour: '#1c2541' },
+    { id: 'germs', art: '🦠', tag: 'Action', blurb: 'Zap germs, survive the waves', colour: '#c92a2a' },
+    { id: 'circuit', art: '⚡', tag: 'Speed', blurb: 'Turn wires, light the bulbs', colour: '#0b6e4f' },
+  ];
+  const questsPanel = h('section.quests', { 'aria-label': 'Today’s quests' },
+    h('div.quests-head', {}, h('h2', {}, 'Today’s quests'), h('small', {}, `${QUEST_COINS} coins each · +${QUEST_BONUS} for all three`)),
+    h('div.quest-list', {}, ar.quests.list.map((q) => {
+      const Q = QUESTS[q.id];
+      const pct = Math.round((q.progress / Q.target) * 100);
+      const ready = q.progress >= Q.target && !q.claimed;
+      return h(`div.quest${q.claimed ? '.claimed' : ''}`, { 'data-quest': q.id },
+        h('span.quest-text', {}, Q.text),
+        h('span.quest-bar', { 'aria-hidden': 'true' }, h('i', { style: { width: `${pct}%` } })),
+        q.claimed ? h('span.quest-done', {}, '✓ Claimed')
+          : ready ? h('button.primary.small', { 'data-test': `claim-${q.id}`, onclick: () => {
+            const r = claimQuest(app.save.arcade, q.id);
+            app.save = { ...app.save, arcade: r.arcade };
+            persist();
+            sfx.coin();
+            toast(`+${r.coins} coins!`, 'good');
+            showHome();
+          } }, `Claim ●${QUEST_COINS}`)
+            : h('span.quest-prog', {}, `${Math.min(q.progress, Q.target)} / ${Q.target}`));
+    })));
   const home = h('div.home', {},
+    h('section.arcade-row', { 'aria-label': 'Arcade' },
+      h('h2', {}, 'Arcade'),
+      h('div.arc-grid', {}, ARC.map((c) => h('button.arc-card', { style: { '--a': c.colour }, 'data-arcade': c.id, onclick: () => { sfx.tap(); arcade.open(c.id); } },
+        h('span.arc-art', { 'aria-hidden': 'true' }, c.art),
+        h('span.arc-tag', {}, c.tag),
+        h('b', {}, GAMES[c.id].title),
+        h('small', {}, c.blurb),
+        h('span.arc-stars', {}, c.id === 'germs' ? `Best wave ${ar.games.germs.bestWave}` : `★ ${gameStars(ar, c.id)} / ${maxGameStars(c.id)}`))))),
+    questsPanel,
     h('section.fun', { 'aria-label': 'Play and discover' },
       h('h2', {}, 'Play & discover'),
       h('div.fun-grid', {}, funCards.map((c) => h('button.fun-card', { onclick: () => { sfx.tap(); c.go(); }, 'data-fun': c.id },
@@ -476,6 +520,7 @@ async function finishQuiz(answers) {
   const rankBefore = rankFor(totalStars(app.save));
   const unlockedBefore = new Set(EXPERIMENTS.filter((x) => experimentUnlocked(app.save, x.id)).map((x) => x.id));
   app.save = complete(app.save, e.id, lv, n);
+  questToast(quest('lab-level'));
   await persist();
   await pv.unlockAchievement(`done-${e.id}-l${lv}`);
   if (n === 3) await pv.unlockAchievement(`perfect-${e.id}-l${lv}`);
@@ -510,17 +555,54 @@ async function finishQuiz(answers) {
 }
 
 // ------------------------------------------------------------ stickers
-function awardStickers(before) {
+function awardStickers(before, { quiet = false } = {}) {
   const fresh = stickersEarned(app.save).filter((id) => !before.includes(id));
-  if (!fresh.length) return;
+  if (!fresh.length) return [];
   const st = STICKERS.filter((x) => fresh.includes(x.id));
   for (const x of st) pv.unlockAchievement(`sticker-${x.id}`);
+  if (quiet) return st.map((x) => x.name);
   const el = h('div.sticker-pop', { role: 'status' }, h('span.sticker-art', { 'aria-hidden': 'true' }, st[0].art), h('span', {}, h('b', {}, fresh.length > 1 ? `${fresh.length} new stickers!` : 'New sticker!'), h('small', {}, st.map((x) => x.name).join(', '))));
   document.body.append(el);
   sfx.done();
   setTimeout(() => el.classList.add('show'), 20);
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 3800);
+  return st.map((x) => x.name);
 }
+
+// ------------------------------------------------------------ arcade, quests, coins
+/** Feeds an event to today's quests; returns the texts of quests it completed. */
+function quest(event, value = 1) {
+  const r = questEvent(app.save.arcade, dayKey(), event, value);
+  app.save = { ...app.save, arcade: r.arcade };
+  return r.completed.map((id) => QUESTS[id].text);
+}
+function questToast(done) {
+  if (done.length) toast(`Quest complete: ${done.join(' · ')}! Claim your coins on the home screen.`, 'hint');
+}
+
+const arcade = createArcade({
+  getArcade: () => app.save.arcade,
+  onBusy: (on) => {
+    // Pause the 3D lab while the arcade covers it: saves battery on phones.
+    if (on) lab.engine.stopRenderLoop();
+    else lab.engine.runRenderLoop(() => scene.render());
+  },
+  onClose: () => showHome(),
+  onRound(game, result) {
+    const stickersBefore = stickersEarned(app.save);
+    const rec = recordRound(app.save.arcade, result);
+    app.save = { ...app.save, arcade: rec.arcade };
+    const done = [...quest('arcade-round')];
+    if (game === 'match') { done.push(...quest('match-score', result.score)); done.push(...quest('match-combo', result.combo || 0)); }
+    if (game === 'orbit') { done.push(...quest('orbit-stars', result.stars)); if (result.dust) done.push(...quest('orbit-dust', result.dust)); }
+    if (game === 'germs') { done.push(...quest('germ-wave', result.wave)); done.push(...quest('germ-zap', result.zapped || 0)); }
+    if (game === 'circuit' && result.win) done.push(...quest('circuit-win'));
+    persist();
+    pv.unlockAchievement(`arcade-${game}-played`);
+    const stickers = awardStickers(stickersBefore, { quiet: true });
+    return { coins: rec.coins, newBest: rec.newBest, quests: done, stickers };
+  },
+});
 
 function showStickers() {
   const got = new Set(stickersEarned(app.save));
@@ -553,6 +635,7 @@ function showDaily() {
       const before = stickersEarned(app.save);
       const r = answerDaily(app.save.activities.daily, key, i);
       app.save = { ...app.save, activities: { ...app.save.activities, daily: r.daily } };
+      if (!r.already) questToast(quest('daily'));
       await persist();
       r.correct ? sfx.good() : sfx.nope();
       opts.forEach((b, bi) => {
@@ -703,6 +786,23 @@ function showMyLab() {
     h('div.cos-list', {}, COSMETICS[kind].map((c) => {
       const open = unlocked(app.save, kind, c.id);
       const on = kind === 'gadget' ? app.save.cosmetics.gadgets.includes(c.id) : app.save.cosmetics[kind] === c.id;
+      if (c.price && !open) {
+        const afford = app.save.arcade.coins >= c.price;
+        return h(`button.cos-item.shop${afford ? '' : '.locked'}`, {
+          'data-buy': c.id, disabled: !afford,
+          onclick: () => {
+            const r = buy(app.save.arcade, c.id);
+            if (!r.ok) return;
+            app.save = { ...app.save, arcade: r.arcade };
+            persist();
+            sfx.coin();
+            pick(kind, c.id);
+          },
+        },
+        c.colour ? h('span.swatch', { style: { background: c.colour }, 'aria-hidden': 'true' }) : null,
+        h('span', {}, c.label),
+        h('small.price', {}, `● ${c.price}`));
+      }
       return h(`button.cos-item${on ? '.on' : ''}${open ? '' : '.locked'}`, {
         disabled: !open, 'aria-pressed': String(on), 'data-cos': `${kind}:${c.id}`,
         onclick: () => pick(kind, c.id),
@@ -714,7 +814,8 @@ function showMyLab() {
   modal(h('div.mylab', {},
     h('div.rank-head', {},
       h('span.coat.big', { style: { '--coat': coatColour() }, 'aria-hidden': 'true' }),
-      h('div', {}, h('h2', {}, r.title), h('p.sub', {}, `★ ${total} of ${MAX_STARS} stars`))),
+      h('div', {}, h('h2', {}, r.title), h('p.sub', {}, `★ ${total} of ${MAX_STARS} stars · ● ${app.save.arcade.coins} coins`))),
+    h('p.small', {}, 'Earn stars in the lab to climb the ranks. Earn coins in the Arcade and from daily quests to buy the items marked ●. Coins can only be earned by playing.'),
     h('div.ladder', { role: 'list', 'aria-label': 'Rank ladder' }, RANKS.map((x) =>
       h(`div.rung${total >= x.stars ? '.reached' : ''}${x.id === r.id ? '.current' : ''}`, { role: 'listitem' }, h('b', {}, x.title), h('small', {}, `${x.stars} ★`)))),
     nr ? h('div.progress', { 'aria-label': `${pct}% of the way to ${nr.title}` }, h('div.bar', { style: { width: `${pct}%` } }), h('span', {}, `${nr.stars - total} ★ to ${nr.title}`)) : null,
@@ -803,6 +904,12 @@ function grownUps() {
   modal(h('div.grownups', {},
     h('h2', {}, 'For grown-ups'),
     h('label.toggle', { for: 'snd' }, sound, ' Sound effects'),
+    h('h3', {}, 'Break reminder'),
+    h('p', {}, 'Shows a friendly “time for a break” screen after this much continuous play.'),
+    h('div.cos-list', { role: 'group', 'aria-label': 'Break reminder' }, [0, 20, 30, 45, 60].map((m) => h(`button.cos-item${app.save.arcade.reminder === m ? '.on' : ''}`, {
+      'data-reminder': m, 'aria-pressed': String(app.save.arcade.reminder === m),
+      onclick: () => { app.save = { ...app.save, arcade: { ...app.save.arcade, reminder: m } }; playSeconds = 0; persist(); grownUps(); },
+    }, m ? `${m} min` : 'Off'))),
     h('h3', {}, 'How it works'),
     h('p', {}, 'Nine experiments across chemistry, physics and biology. Each has three levels: Explore (guided), Predict (guess first, then test) and Challenge (a twist to solve). New experiments unlock one after another; stars from the quizzes raise the lab rank and unlock lab coats, bench colours and gadgets.'),
     h('h3', {}, 'Privacy'),
@@ -834,6 +941,24 @@ function grownUps() {
 }
 
 // ------------------------------------------------------------ boot
+// ------------------------------------------------------------ break reminder
+let playSeconds = 0;
+setInterval(() => {
+  if (document.hidden || !app.save) return;
+  playSeconds += 1;
+  const limit = app.save.arcade.reminder * 60;
+  if (limit && playSeconds >= limit) {
+    playSeconds = 0;
+    const el = h('div.break', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Break time' },
+      h('div.break-card', {},
+        h('div.break-art', { 'aria-hidden': 'true' }, '🧃'),
+        h('h2', {}, 'Time for a break, scientist!'),
+        h('p', {}, 'Stand up, stretch, look out of the window and have a drink of water. Your lab will be right here.'),
+        h('button.primary.big', { 'data-test': 'break-ok', onclick: () => el.remove() }, 'OK!')));
+    document.body.append(el);
+  }
+}, 1000);
+
 async function boot() {
   app.save = migrate(await pv.load());
   setSound(app.save.sound);
@@ -857,6 +982,8 @@ boot();
 window.__lab = {
   snapshot: () => JSON.parse(JSON.stringify({ screen: app.screen, kind: app.kind, exp: app.exp, level: app.level, state: app.state, save: app.save, busy: app.busy })),
   instant(on) { scene.__instant = !!on; },
+  /** Test hook: make the break reminder fire after `s` more seconds. */
+  breakIn(s) { playSeconds = Math.max(0, app.save.arcade.reminder * 60 - s); },
   /** Where a station thing is on screen, in page CSS pixels. */
   screenPos(kind, id) {
     const p = input.toScreen(kind, id);

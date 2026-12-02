@@ -2,6 +2,7 @@
 import { EXPERIMENTS, SCIENCES } from '../data/content.js';
 import { LOGIC } from './experiments.js';
 import { emptyActivities, migrateActivities } from './activities.js';
+import { emptyArcade, migrateArcade, SHOP } from '../arcade/meta.js';
 
 export const SAVE_VERSION = 2;
 export const LEVELS = [1, 2, 3];
@@ -26,6 +27,7 @@ export const COSMETICS = {
     { id: 'violet', label: 'Violet', colour: '#b197fc', rank: 'scientist' },
     { id: 'sunshine', label: 'Sunshine', colour: '#ffd43b', rank: 'senior' },
     { id: 'gold', label: 'Professor gold', colour: '#f08c00', rank: 'professor' },
+    ...SHOP.filter((x) => x.kind === 'coat').map((x) => ({ id: x.id, label: x.label, colour: x.colour, price: x.price })),
   ],
   bench: [
     { id: 'blue', label: 'Lab blue', colour: '#7aa2ff', rank: 'helper' },
@@ -33,6 +35,7 @@ export const COSMETICS = {
     { id: 'pink', label: 'Bubblegum', colour: '#f783ac', rank: 'scientist' },
     { id: 'wood', label: 'Oak wood', colour: '#c0874f', rank: 'senior' },
     { id: 'space', label: 'Deep space', colour: '#3b3172', rank: 'professor' },
+    ...SHOP.filter((x) => x.kind === 'bench').map((x) => ({ id: x.id, label: x.label, colour: x.colour, price: x.price })),
   ],
   gadget: [
     { id: 'microscope', label: 'Microscope', rank: 'assistant' },
@@ -40,6 +43,7 @@ export const COSMETICS = {
     { id: 'telescope', label: 'Telescope', rank: 'scientist' },
     { id: 'robot', label: 'Robot helper', rank: 'senior' },
     { id: 'rocket', label: 'Model rocket', rank: 'professor' },
+    ...SHOP.filter((x) => x.kind === 'gadget').map((x) => ({ id: x.id, label: x.label, price: x.price })),
   ],
 };
 
@@ -55,6 +59,7 @@ export function nextRank(stars) {
 }
 export function unlocked(save, kind, id) {
   const c = COSMETICS[kind].find((x) => x.id === id);
+  if (c?.price) return !!save.arcade?.owned?.includes(id); // bought in the Lab Shop with coins
   return !!c && rankIndex(rankFor(totalStars(save)).id) >= rankIndex(c.rank);
 }
 
@@ -68,6 +73,7 @@ export function emptySave() {
     inProgress: null, // { id, level, state, phase }
     cosmetics: { coat: 'white', bench: 'blue', gadgets: [] },
     activities: emptyActivities(), // Potion Mixer, Rocket Launch, Quiz Duel, Daily Mystery
+    arcade: emptyArcade(), // Element Match, Orbit Slingshot, Germ Defender, Circuit Rush, coins, quests, shop
     sound: true,
   };
 }
@@ -104,6 +110,7 @@ export function migrate(raw) {
   }
   if (typeof raw.sound === 'boolean') s.sound = raw.sound;
   s.activities = migrateActivities(raw.activities);
+  s.arcade = migrateArcade(raw.arcade);
   const c = raw.cosmetics;
   if (c && typeof c === 'object') {
     if (COSMETICS.coat.some((x) => x.id === c.coat)) s.cosmetics.coat = c.coat;

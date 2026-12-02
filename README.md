@@ -6,7 +6,7 @@ Game 02 of the Playvora roadmap, by ZC Smart Digital. Hands-on science on a 3D l
 
 Every push to `main` runs the unit tests, builds the game and publishes it to GitHub Pages (`.github/workflows/deploy.yml`).
 
-## What is in it (v0.3.0)
+## What is in it (v0.4.0)
 
 **Nine experiments, three levels each (27 levels).** Experiments unlock one after another within each science; levels unlock in order.
 
@@ -33,6 +33,14 @@ Every level opens with a safety card and ends with its own 3-question quiz (up t
 - **Daily Mystery:** one science puzzle a day, with a streak counter.
 - **Sticker Book:** 36 stickers from levels and activities.
 
+**Arcade** (fast, replayable games):
+- **Element Match:** match-3 with chemical elements. Lines of 4 make a Spark, L/T shapes a Blast, 5 in a row a Nucleus; cascades build combos. 15 levels with element goals and move limits, tuned with a simulated player.
+- **Orbit Slingshot:** pull back and launch a probe; planets' gravity bends its path; wormholes appear later. 12 levels, each checked by a solver to have a 3-star shot with room for error.
+- **Germ Defender:** tap germs (bacteria, viruses, armoured and splitting ones) before they reach the cell; waves speed up; combos and power-ups. Endless, with stars at waves 3, 6 and 10.
+- **Circuit Rush:** turn wire tiles to join the battery to every bulb against the clock. 15 generated levels, always solvable.
+
+**Rewards:** Lab Coins from arcade rounds and three daily quests; a Lab Shop in My Lab sells coats, bench colours and shelf gadgets. Coins are only earned by playing and buy looks only. Missing a day of quests costs nothing. Parents can turn on a break reminder (20 to 60 minutes) in the grown-ups area.
+
 **Certificates:** one per science, Master Scientist (every experiment) and Lab Legend (all 27 levels), printable with a name that stays on the device.
 
 Kids' title rules: no ads, no accounts, no tracking, no purchases. Duel names are never saved. A grown-ups area behind a parental gate holds sound, privacy information and progress reset.
@@ -51,6 +59,7 @@ npm run test:e2e   # plays every level and activity in Chromium, desktop and pho
 
 - `src/logic/experiments.js` — the nine experiments × three levels. Pure functions, fully unit-tested.
 - `src/logic/activities.js` — Potion Mixer, Rocket Launch, Quiz Duel, Daily Mystery, Sticker Book.
+- `src/arcade/` — arcade game logic (`match.js`, `orbit.js` + generated `orbit-levels.js`, `germs.js`, `circuit.js`), rewards (`meta.js`), the canvas shell and effects, and one screen per game in `games/`.
 - `src/logic/progress.js` — save data (version 2, upgrades version 1 saves), unlocks, ranks, cosmetics, certificates.
 - `src/data/content.js` — all lesson text: summaries, safety cards, level goals, 81 quiz questions.
 - `src/scene/` — Babylon.js lab room and stations (`stations.js`, `stations-new.js`, `stations-fun.js`), touch/mouse input.
